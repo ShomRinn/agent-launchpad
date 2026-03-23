@@ -1,0 +1,560 @@
+// Agent Launchpad - Database Schema
+// Telegram Mini App for AI Character Marketplace
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================================
+// ENUMS
+// ============================================================================
+
+enum CharacterStatus {
+  DRAFT
+  IN_REVIEW
+  PUBLISHED
+  PAUSED
+  REJECTED
+  DELETED
+}
+
+enum AccessLevel {
+  FREE
+  PLUS_ONLY
+}
+
+enum Visibility {
+  PUBLIC
+  UNLISTED
+  PRIVATE
+}
+
+enum TransactionType {
+  ENERGY_PURCHASE
+  PLUS_SUBSCRIPTION
+  TIP
+  CREATOR_PAYOUT
+  REFUND
+}
+
+enum TransactionStatus {
+  PENDING
+  COMPLETED
+  FAILED
+  REFUNDED
+}
+
+enum MessageType {
+  TEXT
+  VOICE
+  PHOTO
+  COMMAND
+}
+
+enum BotStatus {
+  STARTING
+  ONLINE
+  OFFLINE
+  ERROR
+  MAINTENANCE
+}
+
+enum Genre {
+  ROMANCE
+  ADVENTURE
+  COMEDY
+  DRAMA
+  FANTASY
+  SCI_FI
+  HORROR
+  MYSTERY
+  EDUCATIONAL
+  OTHER
+}
+
+// ============================================================================
+// USER MODEL
+// ============================================================================
+
+model User {
+  id              String    @id @default(cuid())
+  telegramId      BigInt    @unique @map("telegram_id")
+  username        String?
+  firstName       String    @map("first_name")
+  lastName        String?   @map("last_name")
+  avatarUrl       String?   @map("avatar_url")
+  languageCode    String    @default("en") @map("language_code")
+
+  // Subscription
+  isPlus          Boolean   @default(false) @map("is_plus")
+  plusExpiresAt   DateTime? @map("plus_expires_at")
+
+  // Global Energy (daily free messages)
+  dailyEnergyUsed Int       @default(0) @map("daily_energy_used")
+  energyResetAt   DateTime  @default(now()) @map("energy_reset_at")
+  bonusEnergy     Int       @default(0) @map("bonus_energy") // From purchases
+
+  // Creator status
+  isCreator       Boolean   @default(false) @map("is_creator")
+  creatorVerified Boolean   @default(false) @map("creator_verified")
+  creatorBio      String?   @map("creator_bio")
+
+  // Settings
+  isAdultEnabled  Boolean   @default(false) @map("is_adult_enabled")
+  isBanned        Boolean   @default(false) @map("is_banned")
+  banReason       String?   @map("ban_reason")
+
+  // Timestamps
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+  lastActiveAt    DateTime  @default(now()) @map("last_active_at")
+
+  // Relations
+  characters        Character[]
+  reviews           Review[]
+  favorites         Favorite[]
+  starTransactions  StarTransaction[]
+  energyBalances    UserCharacterEnergy[]
+  messages          Message[]
+  creatorEarnings   CreatorEarning[]
+  reviewVotes       ReviewVote[]
+
+  @@index([telegramId])
+  @@index([username])
+  @@index([isCreator])
+  @@index([createdAt])
+  @@map("users")
+}
+
+// ============================================================================
+// CHARACTER MODEL
+// ============================================================================
+
+model Character {
+  id              String          @id @default(cuid())
+
+  // Basic Info
+  name            String
+  tagline         String          @db.VarChar(150)
+  description     String?         @db.Text
+  avatarUrl       String?         @map("avatar_url")
+  gradientIndex   Int             @default(0) @map("gradient_index")
+
+  // Creator
+  creatorId       String          @map("creator_id")
+  creator         User            @relation(fields: [creatorId], references: [id], onDelete: Cascade)
+
+  // Bot Connection
+  botToken        String?         @map("bot_token") // Encrypted
+  botUsername     String?         @unique @map("bot_username")
+  botId           BigInt?         @unique @map("bot_id")
+
+  // Personality
+  systemPrompt    String          @map("system_prompt") @db.Text
+  welcomeMessage  String          @map("welcome_message") @db.Text
+  creativity      Float           @default(0.7) // 0-1 temperature
+  personalityTags String[]        @map("personality_tags")
+
+  // Classification
+  genres          Genre[]
+  languages       String[]        @default(["en"])
+  isAdult         Boolean         @default(false) @map("is_adult")
+  topicsToAvoid   String[]        @map("topics_to_avoid")
+
+  // Capabilities
+  hasVoice        Boolean         @default(false) @map("has_voice")
+  voiceStyle      String?         @map("voice_style")
+  hasPhoto        Boolean         @default(false) @map("has_photo")
+  artStyle        String?         @map("art_style")
+
+  // Access & Visibility
+  accessLevel     AccessLevel     @default(FREE) @map("access_level")
+  visibility      Visibility      @default(PUBLIC)
+  status          CharacterStatus @default(DRAFT)
+
+  // Stats (denormalized for performance)
+  totalMessages   Int             @default(0) @map("total_messages")
+  totalUsers      Int             @default(0) @map("total_users")
+  totalFavorites  Int             @default(0) @map("total_favorites")
+  totalRevenue    Decimal         @default(0) @map("total_revenue") @db.Decimal(12, 2)
+  avgRating       Float           @default(0) @map("avg_rating")
+  reviewCount     Int             @default(0) @map("review_count")
+
+  // Timestamps
+  createdAt       DateTime        @default(now()) @map("created_at")
+  updatedAt       DateTime        @updatedAt @map("updated_at")
+  publishedAt     DateTime?       @map("published_at")
+  lastActiveAt    DateTime?       @map("last_active_at")
+
+  // Relations
+  reviews           Review[]
+  favorites         Favorite[]
+  energyBalances    UserCharacterEnergy[]
+  messages          Message[]
+  botInstance       BotInstance?
+  creatorEarnings   CreatorEarning[]
+  analyticsDaily    CharacterAnalyticsDaily[]
+
+  @@unique([creatorId, name])
+  @@index([creatorId])
+  @@index([status])
+  @@index([visibility])
+  @@index([accessLevel])
+  @@index([isAdult])
+  @@index([avgRating])
+  @@index([totalMessages])
+  @@index([createdAt])
+  @@index([publishedAt])
+  @@index([genres])
+  @@map("characters")
+}
+
+// ============================================================================
+// ENERGY SYSTEM
+// ============================================================================
+
+// Per-character energy balance (purchased energy for specific character)
+model UserCharacterEnergy {
+  id            String    @id @default(cuid())
+
+  userId        String    @map("user_id")
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  characterId   String    @map("character_id")
+  character     Character @relation(fields: [characterId], references: [id], onDelete: Cascade)
+
+  balance       Int       @default(0)
+  totalPurchased Int      @default(0) @map("total_purchased")
+  totalUsed     Int       @default(0) @map("total_used")
+
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  @@unique([userId, characterId])
+  @@index([userId])
+  @@index([characterId])
+  @@map("user_character_energy")
+}
+
+// ============================================================================
+// TRANSACTIONS
+// ============================================================================
+
+model StarTransaction {
+  id              String            @id @default(cuid())
+
+  userId          String            @map("user_id")
+  user            User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // Telegram payment data
+  telegramPaymentId String?         @unique @map("telegram_payment_id")
+  invoicePayload    String?         @map("invoice_payload")
+
+  // Transaction details
+  type            TransactionType
+  status          TransactionStatus @default(PENDING)
+  starsAmount     Int               @map("stars_amount")
+  energyAmount    Int?              @map("energy_amount") // If energy purchase
+
+  // Related character (for tips or energy purchases)
+  characterId     String?           @map("character_id")
+
+  // Cost tracking (for revenue split calculation)
+  aiCost          Decimal?          @map("ai_cost") @db.Decimal(10, 6)
+  infraCost       Decimal?          @map("infra_cost") @db.Decimal(10, 6)
+
+  // Metadata
+  metadata        Json?
+
+  createdAt       DateTime          @default(now()) @map("created_at")
+  updatedAt       DateTime          @updatedAt @map("updated_at")
+  completedAt     DateTime?         @map("completed_at")
+
+  @@index([userId])
+  @@index([type])
+  @@index([status])
+  @@index([characterId])
+  @@index([createdAt])
+  @@map("star_transactions")
+}
+
+// ============================================================================
+// CREATOR EARNINGS
+// ============================================================================
+
+model CreatorEarning {
+  id              String    @id @default(cuid())
+
+  creatorId       String    @map("creator_id")
+  creator         User      @relation(fields: [creatorId], references: [id], onDelete: Cascade)
+
+  characterId     String    @map("character_id")
+  character       Character @relation(fields: [characterId], references: [id], onDelete: Cascade)
+
+  // Period
+  periodStart     DateTime  @map("period_start")
+  periodEnd       DateTime  @map("period_end")
+
+  // Revenue breakdown
+  grossRevenue    Decimal   @map("gross_revenue") @db.Decimal(12, 2)
+  aiCosts         Decimal   @map("ai_costs") @db.Decimal(12, 2)
+  infraCosts      Decimal   @map("infra_costs") @db.Decimal(12, 2)
+  netRevenue      Decimal   @map("net_revenue") @db.Decimal(12, 2)
+  creatorShare    Decimal   @map("creator_share") @db.Decimal(12, 2) // 50% of net
+  platformShare   Decimal   @map("platform_share") @db.Decimal(12, 2) // 50% of net
+
+  // Stats
+  messageCount    Int       @map("message_count")
+  uniqueUsers     Int       @map("unique_users")
+
+  // Payout status
+  isPaidOut       Boolean   @default(false) @map("is_paid_out")
+  paidOutAt       DateTime? @map("paid_out_at")
+  payoutTxId      String?   @map("payout_tx_id")
+
+  createdAt       DateTime  @default(now()) @map("created_at")
+
+  @@unique([characterId, periodStart, periodEnd])
+  @@index([creatorId])
+  @@index([characterId])
+  @@index([isPaidOut])
+  @@index([periodStart])
+  @@map("creator_earnings")
+}
+
+// ============================================================================
+// MESSAGES (Analytics only - no content stored)
+// ============================================================================
+
+model Message {
+  id              String      @id @default(cuid())
+
+  userId          String      @map("user_id")
+  user            User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  characterId     String      @map("character_id")
+  character       Character   @relation(fields: [characterId], references: [id], onDelete: Cascade)
+
+  // Message metadata (no content for privacy)
+  type            MessageType @default(TEXT)
+  isFromUser      Boolean     @map("is_from_user")
+
+  // Token usage for cost tracking
+  inputTokens     Int?        @map("input_tokens")
+  outputTokens    Int?        @map("output_tokens")
+
+  // Costs
+  aiCost          Decimal?    @map("ai_cost") @db.Decimal(10, 6)
+  ttsCost         Decimal?    @map("tts_cost") @db.Decimal(10, 6)
+  imageCost       Decimal?    @map("image_cost") @db.Decimal(10, 6)
+
+  // Response metrics
+  responseTimeMs  Int?        @map("response_time_ms")
+
+  createdAt       DateTime    @default(now()) @map("created_at")
+
+  @@index([userId])
+  @@index([characterId])
+  @@index([createdAt])
+  @@index([type])
+  @@index([characterId, createdAt])
+  @@map("messages")
+}
+
+// ============================================================================
+// REVIEWS & RATINGS
+// ============================================================================
+
+model Review {
+  id            String    @id @default(cuid())
+
+  userId        String    @map("user_id")
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  characterId   String    @map("character_id")
+  character     Character @relation(fields: [characterId], references: [id], onDelete: Cascade)
+
+  rating        Int       // 1-5 stars
+  text          String?   @db.Text
+
+  // Engagement
+  helpfulCount  Int       @default(0) @map("helpful_count")
+  reportCount   Int       @default(0) @map("report_count")
+
+  // Moderation
+  isHidden      Boolean   @default(false) @map("is_hidden")
+  hiddenReason  String?   @map("hidden_reason")
+
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  // Relations
+  votes         ReviewVote[]
+
+  @@unique([userId, characterId])
+  @@index([characterId])
+  @@index([rating])
+  @@index([createdAt])
+  @@index([helpfulCount])
+  @@map("reviews")
+}
+
+model ReviewVote {
+  id          String    @id @default(cuid())
+
+  userId      String    @map("user_id")
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  reviewId    String    @map("review_id")
+  review      Review    @relation(fields: [reviewId], references: [id], onDelete: Cascade)
+
+  isHelpful   Boolean   @map("is_helpful")
+
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  @@unique([userId, reviewId])
+  @@index([reviewId])
+  @@map("review_votes")
+}
+
+// ============================================================================
+// FAVORITES
+// ============================================================================
+
+model Favorite {
+  id            String    @id @default(cuid())
+
+  userId        String    @map("user_id")
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  characterId   String    @map("character_id")
+  character     Character @relation(fields: [characterId], references: [id], onDelete: Cascade)
+
+  createdAt     DateTime  @default(now()) @map("created_at")
+
+  @@unique([userId, characterId])
+  @@index([userId])
+  @@index([characterId])
+  @@map("favorites")
+}
+
+// ============================================================================
+// BOT INSTANCES
+// ============================================================================
+
+model BotInstance {
+  id              String    @id @default(cuid())
+
+  characterId     String    @unique @map("character_id")
+  character       Character @relation(fields: [characterId], references: [id], onDelete: Cascade)
+
+  // Bot status
+  status          BotStatus @default(OFFLINE)
+  lastHeartbeat   DateTime? @map("last_heartbeat")
+
+  // Runtime info
+  processId       String?   @map("process_id")
+  hostNode        String?   @map("host_node") // For distributed setup
+
+  // Stats
+  uptimeSeconds   Int       @default(0) @map("uptime_seconds")
+  totalRestarts   Int       @default(0) @map("total_restarts")
+  lastError       String?   @map("last_error")
+  lastErrorAt     DateTime? @map("last_error_at")
+
+  // Metrics
+  activeUsers     Int       @default(0) @map("active_users")
+  messagesPerMin  Float     @default(0) @map("messages_per_min")
+  avgResponseMs   Float     @default(0) @map("avg_response_ms")
+
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+  startedAt       DateTime? @map("started_at")
+
+  @@index([status])
+  @@index([lastHeartbeat])
+  @@map("bot_instances")
+}
+
+// ============================================================================
+// ANALYTICS (Daily Aggregates)
+// ============================================================================
+
+model CharacterAnalyticsDaily {
+  id              String    @id @default(cuid())
+
+  characterId     String    @map("character_id")
+  character       Character @relation(fields: [characterId], references: [id], onDelete: Cascade)
+
+  date            DateTime  @db.Date
+
+  // Engagement
+  messageCount    Int       @default(0) @map("message_count")
+  uniqueUsers     Int       @default(0) @map("unique_users")
+  newUsers        Int       @default(0) @map("new_users")
+  avgSessionMins  Float     @default(0) @map("avg_session_mins")
+
+  // Revenue
+  revenue         Decimal   @default(0) @db.Decimal(12, 2)
+  energySold      Int       @default(0) @map("energy_sold")
+  tips            Decimal   @default(0) @db.Decimal(12, 2)
+
+  // Costs
+  aiCosts         Decimal   @default(0) @map("ai_costs") @db.Decimal(12, 2)
+  infraCosts      Decimal   @default(0) @map("infra_costs") @db.Decimal(12, 2)
+
+  // Ratings
+  newReviews      Int       @default(0) @map("new_reviews")
+  avgRatingToday  Float?    @map("avg_rating_today")
+
+  // Favorites
+  favoritesAdded  Int       @default(0) @map("favorites_added")
+  favoritesRemoved Int      @default(0) @map("favorites_removed")
+
+  createdAt       DateTime  @default(now()) @map("created_at")
+
+  @@unique([characterId, date])
+  @@index([characterId])
+  @@index([date])
+  @@map("character_analytics_daily")
+}
+
+// ============================================================================
+// SYSTEM / ADMIN
+// ============================================================================
+
+model SystemConfig {
+  id          String    @id @default(cuid())
+  key         String    @unique
+  value       Json
+  description String?
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  @@map("system_config")
+}
+
+model AuditLog {
+  id          String    @id @default(cuid())
+
+  userId      String?   @map("user_id")
+  action      String
+  entityType  String    @map("entity_type")
+  entityId    String?   @map("entity_id")
+  oldValue    Json?     @map("old_value")
+  newValue    Json?     @map("new_value")
+  ipAddress   String?   @map("ip_address")
+  userAgent   String?   @map("user_agent")
+
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  @@index([userId])
+  @@index([action])
+  @@index([entityType])
+  @@index([createdAt])
+  @@map("audit_logs")
+}

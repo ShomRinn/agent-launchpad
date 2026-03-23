@@ -1,0 +1,74 @@
+import { createApp } from './app.js';
+import { env } from './config/index.js';
+import { logger } from './utils/logger.js';
+import { connectDatabase, disconnectDatabase } from './utils/db.js';
+import { connectRedis, disconnectRedis } from './utils/redis.js';
+import { pubsub } from './services/cache/pubsub.service.js';
+
+const app = createApp();
+
+async function startServer(): Promise<void> {
+  try {
+    // Connect to database
+    await connectDatabase();
+
+    // Connect to Redis
+    await connectRedis();
+
+    // Initialize Pub/Sub service
+    await pubsub.initialize();
+    logger.info('✅ Pub/Sub service initialized');
+
+    // Start HTTP server
+    const server = app.listen(env.PORT, env.HOST, () => {
+      logger.info(`🚀 Server running at http://${env.HOST}:${env.PORT}`);
+      logger.info(`📝 Environment: ${env.NODE_ENV}`);
+      logger.info(`🔗 Health check: http://${env.HOST}:${env.PORT}/api/health`);
+    });
+
+    // Graceful shutdown
+    const shutdown = async (signal: string): Promise<void> => {
+      logger.info(`${signal} received, shutting down gracefully...`);
+
+      server.close(async () => {
+        logger.info('HTTP server closed');
+
+        try {
+          await pubsub.shutdown();
+          await disconnectDatabase();
+          await disconnectRedis();
+          logger.info('All connections closed');
+          process.exit(0);
+        } catch (error) {
+          logger.error({ error }, 'Error during shutdown');
+          process.exit(1);
+        }
+      });
+
+      // Force exit after 30 seconds
+      setTimeout(() => {
+        logger.error('Forced shutdown after timeout');
+        process.exit(1);
+      }, 30000);
+    };
+
+    process.on('SIGTERM', () => shutdown('SIGTERM'));
+    process.on('SIGINT', () => shutdown('SIGINT'));
+
+    // Handle uncaught exceptions
+    process.on('uncaughtException', (error) => {
+      logger.fatal({ error }, 'Uncaught exception');
+      process.exit(1);
+    });
+
+    process.on('unhandledRejection', (reason, promise) => {
+      logger.fatal({ reason, promise }, 'Unhandled rejection');
+      process.exit(1);
+    });
+  } catch (error) {
+    logger.fatal({ error }, 'Failed to start server');
+    process.exit(1);
+  }
+}
+
+startServer();

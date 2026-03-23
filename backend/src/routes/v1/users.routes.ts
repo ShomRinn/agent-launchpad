@@ -1,0 +1,432 @@
+import { Router, type IRouter, type Request, type Response } from 'express';
+import { z } from 'zod';
+import { prisma } from '../../utils/db.js';
+import { sendSuccess, sendError, sendPaginated, ErrorCodes } from '../../utils/response.js';
+import { validate } from '../../middleware/validate.js';
+import { authenticateJwt } from '../../middleware/telegramAuth.js';
+import { userService, DAILY_FREE_ENERGY, PLUS_DAILY_ENERGY } from '../../services/user.service.js';
+import { energyService } from '../../services/energy.service.js';
+import { createChildLogger } from '../../utils/logger.js';
+
+const logger = createChildLogger('users-routes');
+const router: IRouter = Router();
+
+// All routes require authentication
+router.use(authenticateJwt);
+
+// Validation schemas
+const updateProfileSchema = z.object({
+  isAdultEnabled: z.boolean().optional(),
+  languageCode: z.string().length(2).optional(),
+  creatorBio: z.string().max(500).optional(),
+});
+
+const becomeCreatorSchema = z.object({
+  bio: z.string().min(10).max(500),
+});
+
+const paginationSchema = z.object({
+  page: z.coerce.number().min(1).default(1),
+  limit: z.coerce.number().min(1).max(100).default(20),
+});
+
+/**
+ * GET /api/v1/users/me/profile
+ * Get full user profile with computed fields
+ */
+router.get('/me/profile', async (req: Request, res: Response) => {
+  try {
+    if (!req.user) {
+      sendError(res, ErrorCodes.UNAUTHORIZED, 'Not authenticated', 401);
+      return;
+    }
+
+    const profile = await userService.getUserProfile(req.user.id);
+
+    if (!profile) {
+      sendError(res, ErrorCodes.NOT_FOUND, 'User not found', 404);
+      return;
+    }
+
+    sendSuccess(res, { profile });
+  } catch (error) {
+    logger.error({ error }, 'Failed to get profile');
+    sendError(res, ErrorCodes.INTERNAL_ERROR, 'Failed to get profile', 500);
+  }
+});
+
+/**
+ * GET /api/v1/users/me/stats
+ * Get detailed user statistics
+ */
+router.get('/me/stats', async (req: Request, res: Response) => {
+  try {
+    if (!req.user) {
+      sendError(res, ErrorCodes.UNAUTHORIZED, 'Not authenticated', 401);
+      return;
+    }
+
+    const stats = await userService.getUserStats(req.user.id);
+
+    if (!stats) {
+      sendError(res, ErrorCodes.NOT_FOUND, 'User not found', 404);
+      return;
+    }
+
+    sendSuccess(res, { stats });
+  } catch (error) {
+    logger.error({ error }, 'Failed to get stats');
+    sendError(res, ErrorCodes.INTERNAL_ERROR, 'Failed to get stats', 500);
+  }
+});
+
+/**
+ * GET /api/v1/users/me/energy
+ * Get current user's global energy balance
+ */
+router.get('/me/energy', async (req: Request, res: Response) => {
+  try {
+    if (!req.user) {
+      sendError(res, ErrorCodes.UNAUTHORIZED, 'Not authenticated', 401);
+      return;
+    }
+
+    // Reset energy if needed
+    if (userService.shouldResetEnergy(req.user)) {
+      await userService.resetDailyEnergy(req.user.id);
+    }
+
+    // Recalculate after potential reset
+    const dailyEnergyRemaining = userService.calculateDailyEnergyRemaining(req.user);
+    const dailyLimit = req.user.isPlus ? PLUS_DAILY_ENERGY : DAILY_FREE_ENERGY;
+
+    sendSuccess(res, {
+      energy: {
+        available: dailyEnergyRemaining + req.user.bonusEnergy,
+        daily: {
+          used: req.user.dailyEnergyUsed,
+          limit: dailyLimit,
+          remaining: dailyEnergyRemaining,
+        },
+        bonus: req.user.bonusEnergy,
+        resetsAt: req.user.energyResetAt,
+        isPlus: req.user.isPlus,
+      },
+    });
+  } catch (error) {
+    logger.error({ error }, 'Failed to get energy');
+    sendError(res, ErrorCodes.INTERNAL_ERROR, 'Failed to get energy balance', 500);
+  }
+});
+
+/**
+ * GET /api/v1/users/me/energy/:characterId
+ * Get energy balance for a specific character
+ */
+router.get('/me/energy/:characterId', async (req: Request<{ characterId: string }>, res: Response) => {
+  try {
+    if (!req.user) {
+      sendError(res, ErrorCodes.UNAUTHORIZED, 'Not authenticated', 401);
+      return;
+    }
+
+    const { characterId } = req.params;
+
+    // Verify character exists
+    const character = await prisma.character.findUnique({
+      where: { id: characterId },
+      select: { id: true, name: true },
+    });
+
+    if (!character) {
+      sendError(res, ErrorCodes.NOT_FOUND, 'Character not found', 404);
+      return;
+    }
+
+    const balance = await energyService.getEnergyBalance(req.user.id, characterId);
+
+    if (!balance) {
+      sendError(res, ErrorCodes.NOT_FOUND, 'Energy balance not found', 404);
+      return;
+    }
+
+    sendSuccess(res, {
+      energy: {
+        characterId,
+        characterName: character.name,
+        characterEnergy: balance.characterEnergy,
+        dailyEnergyRemaining: balance.dailyEnergyRemaining,
+        bonusEnergy: balance.bonusEnergy,
+        totalAvailable: balance.totalAvailable,
+        canSendMessage: balance.canSendMessage,
+      },
+    });
+  } catch (error) {
+    logger.error({ error }, 'Failed to get character energy');
+    sendError(res, ErrorCodes.INTERNAL_ERROR, 'Failed to get energy balance', 500);
+  }
+});
+
+/**
+ * GET /api/v1/users/me/energy-all
+ * Get all character energy balances for current user
+ */
+router.get('/me/energy-all', async (req: Request, res: Response) => {
+  try {
+    if (!req.user) {
+      sendError(res, ErrorCodes.UNAUTHORIZED, 'Not authenticated', 401);
+      return;
+    }
+
+    const characterEnergies = await energyService.getAllCharacterEnergies(req.user.id);
+    const dailyEnergyRemaining = userService.calculateDailyEnergyRemaining(req.user);
+    const dailyLimit = req.user.isPlus ? PLUS_DAILY_ENERGY : DAILY_FREE_ENERGY;
+
+    sendSuccess(res, {
+      global: {
+        daily: {
+          used: req.user.dailyEnergyUsed,
+          limit: dailyLimit,
+          remaining: dailyEnergyRemaining,
+        },
+        bonus: req.user.bonusEnergy,
+        resetsAt: req.user.energyResetAt,
+      },
+      characters: characterEnergies,
+    });
+  } catch (error) {
+    logger.error({ error }, 'Failed to get all energies');
+    sendError(res, ErrorCodes.INTERNAL_ERROR, 'Failed to get energy balances', 500);
+  }
+});
+
+/**
+ * PUT /api/v1/users/me
+ * Update current user's profile
+ */
+router.put(
+  '/me',
+  validate({ body: updateProfileSchema }),
+  async (req: Request, res: Response) => {
+    try {
+      if (!req.user) {
+        sendError(res, ErrorCodes.UNAUTHORIZED, 'Not authenticated', 401);
+        return;
+      }
+
+      const updates = req.body as z.infer<typeof updateProfileSchema>;
+
+      const user = await userService.updateProfile(req.user.id, updates);
+
+      sendSuccess(res, {
+        user: {
+          id: user.id,
+          username: user.username,
+          firstName: user.firstName,
+          lastName: user.lastName,
+          avatarUrl: user.avatarUrl,
+          languageCode: user.languageCode,
+          isPlus: user.isPlus,
+          isCreator: user.isCreator,
+          isAdultEnabled: user.isAdultEnabled,
+          creatorBio: user.creatorBio,
+        },
+      });
+    } catch (error) {
+      logger.error({ error }, 'Failed to update profile');
+      sendError(res, ErrorCodes.INTERNAL_ERROR, 'Failed to update profile', 500);
+    }
+  }
+);
+
+/**
+ * POST /api/v1/users/me/adult-content/enable
+ * Enable adult content access
+ */
+router.post('/me/adult-content/enable', async (req: Request, res: Response) => {
+  try {
+    if (!req.user) {
+      sendError(res, ErrorCodes.UNAUTHORIZED, 'Not authenticated', 401);
+      return;
+    }
+
+    const user = await userService.enableAdultContent(req.user.id);
+
+    sendSuccess(res, {
+      message: 'Adult content enabled',
+      isAdultEnabled: user.isAdultEnabled,
+    });
+  } catch (error) {
+    logger.error({ error }, 'Failed to enable adult content');
+    sendError(res, ErrorCodes.INTERNAL_ERROR, 'Failed to enable adult content', 500);
+  }
+});
+
+/**
+ * POST /api/v1/users/me/adult-content/disable
+ * Disable adult content access
+ */
+router.post('/me/adult-content/disable', async (req: Request, res: Response) => {
+  try {
+    if (!req.user) {
+      sendError(res, ErrorCodes.UNAUTHORIZED, 'Not authenticated', 401);
+      return;
+    }
+
+    const user = await userService.disableAdultContent(req.user.id);
+
+    sendSuccess(res, {
+      message: 'Adult content disabled',
+      isAdultEnabled: user.isAdultEnabled,
+    });
+  } catch (error) {
+    logger.error({ error }, 'Failed to disable adult content');
+    sendError(res, ErrorCodes.INTERNAL_ERROR, 'Failed to disable adult content', 500);
+  }
+});
+
+/**
+ * GET /api/v1/users/me/favorites
+ * Get user's favorite characters with pagination
+ */
+router.get('/me/favorites', async (req: Request, res: Response) => {
+  try {
+    if (!req.user) {
+      sendError(res, ErrorCodes.UNAUTHORIZED, 'Not authenticated', 401);
+      return;
+    }
+
+    const query = req.query as unknown as z.infer<typeof paginationSchema>;
+    const page = query.page ?? 1;
+    const limit = query.limit ?? 20;
+
+    const result = await userService.getUserFavorites(req.user.id, page, limit);
+
+    sendPaginated(res, result.favorites, {
+      page: result.page,
+      limit: result.limit,
+      total: result.total,
+    });
+  } catch (error) {
+    logger.error({ error }, 'Failed to get favorites');
+    sendError(res, ErrorCodes.INTERNAL_ERROR, 'Failed to get favorites', 500);
+  }
+});
+
+/**
+ * GET /api/v1/users/me/transactions
+ * Get user's transaction history
+ */
+router.get('/me/transactions', async (req: Request, res: Response) => {
+  try {
+    if (!req.user) {
+      sendError(res, ErrorCodes.UNAUTHORIZED, 'Not authenticated', 401);
+      return;
+    }
+
+    const query = req.query as unknown as z.infer<typeof paginationSchema>;
+    const page = query.page ?? 1;
+    const limit = query.limit ?? 20;
+    const skip = (page - 1) * limit;
+
+    const [transactions, total] = await Promise.all([
+      prisma.starTransaction.findMany({
+        where: { userId: req.user.id },
+        orderBy: { createdAt: 'desc' },
+        take: limit,
+        skip,
+      }),
+      prisma.starTransaction.count({
+        where: { userId: req.user.id },
+      }),
+    ]);
+
+    // Get character names for transactions with characterId
+    const characterIds = transactions
+      .map((t) => t.characterId)
+      .filter((id): id is string => id !== null);
+
+    const characters = characterIds.length > 0
+      ? await prisma.character.findMany({
+          where: { id: { in: characterIds } },
+          select: { id: true, name: true },
+        })
+      : [];
+
+    const characterMap = new Map(characters.map((c) => [c.id, c.name]));
+
+    sendPaginated(
+      res,
+      transactions.map((t) => ({
+        id: t.id,
+        type: t.type,
+        status: t.status,
+        starsAmount: t.starsAmount,
+        energyAmount: t.energyAmount,
+        characterId: t.characterId,
+        characterName: t.characterId ? characterMap.get(t.characterId) ?? null : null,
+        createdAt: t.createdAt,
+        completedAt: t.completedAt,
+      })),
+      { page, limit, total }
+    );
+  } catch (error) {
+    logger.error({ error }, 'Failed to get transactions');
+    sendError(res, ErrorCodes.INTERNAL_ERROR, 'Failed to get transactions', 500);
+  }
+});
+
+/**
+ * POST /api/v1/users/me/become-creator
+ * Apply for creator status
+ */
+router.post(
+  '/me/become-creator',
+  validate({ body: becomeCreatorSchema }),
+  async (req: Request, res: Response) => {
+    try {
+      if (!req.user) {
+        sendError(res, ErrorCodes.UNAUTHORIZED, 'Not authenticated', 401);
+        return;
+      }
+
+      if (req.user.isCreator) {
+        sendError(res, ErrorCodes.CONFLICT, 'Already a creator', 409);
+        return;
+      }
+
+      const { bio } = req.body as z.infer<typeof becomeCreatorSchema>;
+
+      const user = await userService.applyForCreator(req.user.id, bio);
+
+      sendSuccess(res, {
+        message: 'Creator status granted',
+        user: {
+          isCreator: user.isCreator,
+          creatorVerified: user.creatorVerified,
+          creatorBio: user.creatorBio,
+        },
+      });
+    } catch (error) {
+      logger.error({ error }, 'Failed to become creator');
+      sendError(res, ErrorCodes.INTERNAL_ERROR, 'Failed to become creator', 500);
+    }
+  }
+);
+
+/**
+ * GET /api/v1/users/me/energy-prices
+ * Get energy purchase price tiers
+ */
+router.get('/me/energy-prices', async (_req: Request, res: Response) => {
+  try {
+    const tiers = energyService.getEnergyPriceTiers();
+
+    sendSuccess(res, { tiers });
+  } catch (error) {
+    logger.error({ error }, 'Failed to get energy prices');
+    sendError(res, ErrorCodes.INTERNAL_ERROR, 'Failed to get energy prices', 500);
+  }
+});
+
+export default router;

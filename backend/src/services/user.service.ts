@@ -1,0 +1,505 @@
+import { prisma } from '../utils/db.js';
+import { redis } from '../utils/redis.js';
+import { CacheKeys, CacheTTL } from './cache/keys.js';
+import { createChildLogger } from '../utils/logger.js';
+import type { User, Prisma } from '@prisma/client';
+
+const logger = createChildLogger('user-service');
+
+// Default energy constants
+export const DEFAULT_FREE_ENERGY = 50; // Free messages for new users
+export const DAILY_FREE_ENERGY = 10; // Daily free messages for all users
+export const PLUS_DAILY_ENERGY = 50; // Daily free messages for Plus users
+
+export interface UserProfile {
+  id: string;
+  telegramId: string;
+  username: string | null;
+  firstName: string;
+  lastName: string | null;
+  avatarUrl: string | null;
+  languageCode: string;
+  isPlus: boolean;
+  plusExpiresAt: Date | null;
+  isCreator: boolean;
+  creatorVerified: boolean;
+  creatorBio: string | null;
+  isAdultEnabled: boolean;
+  createdAt: Date;
+  // Energy info
+  dailyEnergyRemaining: number;
+  bonusEnergy: number;
+  energyResetAt: Date;
+  // Stats
+  totalCharactersCreated?: number;
+  totalFavorites?: number;
+}
+
+export interface UserStats {
+  totalCharactersCreated: number;
+  totalFavorites: number;
+  totalReviews: number;
+  totalMessagesAcrossCharacters: number;
+  totalStarsSpent: number;
+  memberSince: Date;
+  daysActive: number;
+}
+
+export interface UpdateProfileInput {
+  isAdultEnabled?: boolean;
+  languageCode?: string;
+  creatorBio?: string;
+}
+
+class UserService {
+  /**
+   * Get user by ID with caching
+   */
+  async getUserById(userId: string): Promise<User | null> {
+    // Try cache first
+    const cacheKey = CacheKeys.user(userId);
+    const cached = await redis.get(cacheKey);
+
+    if (cached) {
+      try {
+        return JSON.parse(cached) as User;
+      } catch {
+        await redis.del(cacheKey);
+      }
+    }
+
+    // Fetch from database
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+    });
+
+    if (user) {
+      // Cache for 5 minutes
+      await redis.setex(cacheKey, CacheTTL.MEDIUM_SHORT, JSON.stringify(user));
+    }
+
+    return user;
+  }
+
+  /**
+   * Get user by Telegram ID
+   */
+  async getUserByTelegramId(telegramId: bigint | string): Promise<User | null> {
+    const tgId = typeof telegramId === 'string' ? BigInt(telegramId) : telegramId;
+
+    // Try cache
+    const cacheKey = CacheKeys.userByTelegramId(tgId);
+    const cached = await redis.get(cacheKey);
+
+    if (cached) {
+      try {
+        return JSON.parse(cached) as User;
+      } catch {
+        await redis.del(cacheKey);
+      }
+    }
+
+    const user = await prisma.user.findUnique({
+      where: { telegramId: tgId },
+    });
+
+    if (user) {
+      await redis.setex(cacheKey, CacheTTL.MEDIUM_SHORT, JSON.stringify(user));
+    }
+
+    return user;
+  }
+
+  /**
+   * Get full user profile with computed fields
+   */
+  async getUserProfile(userId: string): Promise<UserProfile | null> {
+    const user = await this.getUserById(userId);
+    if (!user) return null;
+
+    // Calculate daily energy remaining
+    const dailyEnergyRemaining = this.calculateDailyEnergyRemaining(user);
+
+    // Get stats in parallel
+    const [totalCharactersCreated, totalFavorites] = await Promise.all([
+      user.isCreator
+        ? prisma.character.count({ where: { creatorId: userId } })
+        : Promise.resolve(0),
+      prisma.favorite.count({ where: { userId } }),
+    ]);
+
+    return {
+      id: user.id,
+      telegramId: user.telegramId.toString(),
+      username: user.username,
+      firstName: user.firstName,
+      lastName: user.lastName,
+      avatarUrl: user.avatarUrl,
+      languageCode: user.languageCode,
+      isPlus: user.isPlus,
+      plusExpiresAt: user.plusExpiresAt,
+      isCreator: user.isCreator,
+      creatorVerified: user.creatorVerified,
+      creatorBio: user.creatorBio,
+      isAdultEnabled: user.isAdultEnabled,
+      createdAt: user.createdAt,
+      dailyEnergyRemaining,
+      bonusEnergy: user.bonusEnergy,
+      energyResetAt: user.energyResetAt,
+      totalCharactersCreated,
+      totalFavorites,
+    };
+  }
+
+  /**
+   * Get detailed user stats
+   */
+  async getUserStats(userId: string): Promise<UserStats | null> {
+    const user = await this.getUserById(userId);
+    if (!user) return null;
+
+    const [
+      totalCharactersCreated,
+      totalFavorites,
+      totalReviews,
+      messageStats,
+      transactionStats,
+    ] = await Promise.all([
+      prisma.character.count({ where: { creatorId: userId } }),
+      prisma.favorite.count({ where: { userId } }),
+      prisma.review.count({ where: { userId } }),
+      prisma.message.aggregate({
+        where: { userId },
+        _count: true,
+      }),
+      prisma.starTransaction.aggregate({
+        where: { userId, status: 'COMPLETED' },
+        _sum: { starsAmount: true },
+      }),
+    ]);
+
+    const memberSince = user.createdAt;
+    const daysActive = Math.floor(
+      (Date.now() - memberSince.getTime()) / (1000 * 60 * 60 * 24)
+    );
+
+    return {
+      totalCharactersCreated,
+      totalFavorites,
+      totalReviews,
+      totalMessagesAcrossCharacters: messageStats._count,
+      totalStarsSpent: transactionStats._sum.starsAmount ?? 0,
+      memberSince,
+      daysActive,
+    };
+  }
+
+  /**
+   * Update user profile settings
+   */
+  async updateProfile(userId: string, updates: UpdateProfileInput): Promise<User> {
+    const user = await prisma.user.update({
+      where: { id: userId },
+      data: updates,
+    });
+
+    // Invalidate cache
+    await this.invalidateUserCache(userId);
+
+    logger.info({ userId, updates }, 'User profile updated');
+
+    return user;
+  }
+
+  /**
+   * Enable adult content for user
+   */
+  async enableAdultContent(userId: string): Promise<User> {
+    return this.updateProfile(userId, { isAdultEnabled: true });
+  }
+
+  /**
+   * Disable adult content for user
+   */
+  async disableAdultContent(userId: string): Promise<User> {
+    return this.updateProfile(userId, { isAdultEnabled: false });
+  }
+
+  /**
+   * Apply for creator status
+   */
+  async applyForCreator(userId: string, bio: string): Promise<User> {
+    const user = await prisma.user.update({
+      where: { id: userId },
+      data: {
+        isCreator: true,
+        creatorBio: bio,
+      },
+    });
+
+    await this.invalidateUserCache(userId);
+
+    logger.info({ userId }, 'User applied for creator status');
+
+    return user;
+  }
+
+  /**
+   * Reset daily energy (called by cron job)
+   */
+  async resetDailyEnergy(userId: string): Promise<void> {
+    const user = await this.getUserById(userId);
+    if (!user) return;
+
+    const now = new Date();
+    const resetNeeded = this.shouldResetEnergy(user);
+
+    if (resetNeeded) {
+      await prisma.user.update({
+        where: { id: userId },
+        data: {
+          dailyEnergyUsed: 0,
+          energyResetAt: now,
+        },
+      });
+
+      await this.invalidateUserCache(userId);
+      logger.debug({ userId }, 'Daily energy reset');
+    }
+  }
+
+  /**
+   * Check if energy should be reset (24 hours passed)
+   */
+  shouldResetEnergy(user: User): boolean {
+    const now = new Date();
+    const resetAt = user.energyResetAt;
+    const hoursSinceReset = (now.getTime() - resetAt.getTime()) / (1000 * 60 * 60);
+    return hoursSinceReset >= 24;
+  }
+
+  /**
+   * Calculate remaining daily energy
+   */
+  calculateDailyEnergyRemaining(user: User): number {
+    // Check if reset needed
+    if (this.shouldResetEnergy(user)) {
+      // Energy should be reset - return full amount
+      const dailyLimit = user.isPlus ? PLUS_DAILY_ENERGY : DAILY_FREE_ENERGY;
+      return dailyLimit;
+    }
+
+    const dailyLimit = user.isPlus ? PLUS_DAILY_ENERGY : DAILY_FREE_ENERGY;
+    return Math.max(0, dailyLimit - user.dailyEnergyUsed);
+  }
+
+  /**
+   * Use daily energy
+   */
+  async useDailyEnergy(userId: string, amount: number = 1): Promise<{
+    success: boolean;
+    remainingDaily: number;
+    remainingBonus: number;
+  }> {
+    const user = await this.getUserById(userId);
+    if (!user) {
+      return { success: false, remainingDaily: 0, remainingBonus: 0 };
+    }
+
+    // Reset energy if needed
+    if (this.shouldResetEnergy(user)) {
+      await this.resetDailyEnergy(userId);
+      // Refetch user after reset
+      const refreshedUser = await prisma.user.findUnique({ where: { id: userId } });
+      if (!refreshedUser) {
+        return { success: false, remainingDaily: 0, remainingBonus: 0 };
+      }
+      Object.assign(user, refreshedUser);
+    }
+
+    const dailyLimit = user.isPlus ? PLUS_DAILY_ENERGY : DAILY_FREE_ENERGY;
+    const dailyRemaining = dailyLimit - user.dailyEnergyUsed;
+
+    if (dailyRemaining >= amount) {
+      // Use daily energy
+      await prisma.user.update({
+        where: { id: userId },
+        data: {
+          dailyEnergyUsed: { increment: amount },
+        },
+      });
+
+      await this.invalidateUserCache(userId);
+
+      return {
+        success: true,
+        remainingDaily: dailyRemaining - amount,
+        remainingBonus: user.bonusEnergy,
+      };
+    } else if (user.bonusEnergy >= amount) {
+      // Use bonus energy
+      await prisma.user.update({
+        where: { id: userId },
+        data: {
+          bonusEnergy: { decrement: amount },
+        },
+      });
+
+      await this.invalidateUserCache(userId);
+
+      return {
+        success: true,
+        remainingDaily: dailyRemaining,
+        remainingBonus: user.bonusEnergy - amount,
+      };
+    }
+
+    // Not enough energy
+    return {
+      success: false,
+      remainingDaily: dailyRemaining,
+      remainingBonus: user.bonusEnergy,
+    };
+  }
+
+  /**
+   * Add bonus energy (from purchases)
+   */
+  async addBonusEnergy(userId: string, amount: number): Promise<User> {
+    const user = await prisma.user.update({
+      where: { id: userId },
+      data: {
+        bonusEnergy: { increment: amount },
+      },
+    });
+
+    await this.invalidateUserCache(userId);
+
+    logger.info({ userId, amount }, 'Bonus energy added');
+
+    return user;
+  }
+
+  /**
+   * Ban a user
+   */
+  async banUser(userId: string, reason: string): Promise<User> {
+    const user = await prisma.user.update({
+      where: { id: userId },
+      data: {
+        isBanned: true,
+        banReason: reason,
+      },
+    });
+
+    // Invalidate all sessions
+    const { sessionService } = await import('./cache/session.service.js');
+    await sessionService.invalidateAllUserSessions(userId);
+
+    await this.invalidateUserCache(userId);
+
+    logger.warn({ userId, reason }, 'User banned');
+
+    return user;
+  }
+
+  /**
+   * Unban a user
+   */
+  async unbanUser(userId: string): Promise<User> {
+    const user = await prisma.user.update({
+      where: { id: userId },
+      data: {
+        isBanned: false,
+        banReason: null,
+      },
+    });
+
+    await this.invalidateUserCache(userId);
+
+    logger.info({ userId }, 'User unbanned');
+
+    return user;
+  }
+
+  /**
+   * Check if user is banned
+   */
+  async isUserBanned(userId: string): Promise<{ banned: boolean; reason: string | null }> {
+    const user = await this.getUserById(userId);
+    if (!user) {
+      return { banned: false, reason: null };
+    }
+
+    return {
+      banned: user.isBanned,
+      reason: user.banReason,
+    };
+  }
+
+  /**
+   * Get user's favorite characters
+   */
+  async getUserFavorites(userId: string, page: number = 1, limit: number = 20) {
+    const skip = (page - 1) * limit;
+
+    const [favorites, total] = await Promise.all([
+      prisma.favorite.findMany({
+        where: { userId },
+        include: {
+          character: {
+            include: {
+              creator: {
+                select: { username: true },
+              },
+            },
+          },
+        },
+        orderBy: { createdAt: 'desc' },
+        skip,
+        take: limit,
+      }),
+      prisma.favorite.count({ where: { userId } }),
+    ]);
+
+    return {
+      favorites: favorites.map((f) => ({
+        id: f.character.id,
+        name: f.character.name,
+        tagline: f.character.tagline,
+        avatarUrl: f.character.avatarUrl,
+        gradientIndex: f.character.gradientIndex,
+        creatorUsername: f.character.creator.username,
+        genres: f.character.genres,
+        hasVoice: f.character.hasVoice,
+        hasPhoto: f.character.hasPhoto,
+        avgRating: f.character.avgRating,
+        favoritedAt: f.createdAt,
+      })),
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit),
+    };
+  }
+
+  /**
+   * Invalidate user cache
+   */
+  private async invalidateUserCache(userId: string): Promise<void> {
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { telegramId: true },
+    });
+
+    const keys = [CacheKeys.user(userId)];
+
+    if (user) {
+      keys.push(CacheKeys.userByTelegramId(user.telegramId));
+    }
+
+    await redis.del(...keys);
+  }
+}
+
+export const userService = new UserService();

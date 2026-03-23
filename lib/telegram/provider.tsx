@@ -1,0 +1,481 @@
+'use client';
+
+import React, {
+  createContext,
+  useContext,
+  useEffect,
+  useState,
+  useCallback,
+  useMemo,
+  type ReactNode,
+} from 'react';
+import {
+  init,
+  miniApp,
+  themeParams,
+  viewport,
+  backButton,
+  mainButton,
+  initData,
+  postEvent,
+  retrieveLaunchParams,
+} from '@telegram-apps/sdk-react';
+import type {
+  TelegramContext,
+  TelegramUser,
+  TelegramTheme,
+  TelegramViewport,
+} from './types';
+
+// Default context value
+const defaultContext: TelegramContext = {
+  user: null,
+  initData: null,
+  initDataUnsafe: null,
+  isReady: false,
+  isExpanded: false,
+  platform: 'unknown',
+  version: '0.0',
+  theme: null,
+  colorScheme: 'dark',
+  viewport: null,
+  safeAreaInsets: { top: 0, bottom: 0, left: 0, right: 0 },
+  expand: () => {},
+  close: () => {},
+  showAlert: async () => {},
+  showConfirm: async () => false,
+  openLink: () => {},
+  openTelegramLink: () => {},
+  shareUrl: () => {},
+  showBackButton: () => {},
+  hideBackButton: () => {},
+  onBackButtonClick: () => () => {},
+  showMainButton: () => {},
+  hideMainButton: () => {},
+  setMainButtonLoading: () => {},
+  haptic: {
+    impactOccurred: () => {},
+    notificationOccurred: () => {},
+    selectionChanged: () => {},
+  },
+};
+
+const TelegramContext = createContext<TelegramContext>(defaultContext);
+
+export function useTelegram(): TelegramContext {
+  return useContext(TelegramContext);
+}
+
+interface TelegramProviderProps {
+  children: ReactNode;
+  debug?: boolean;
+}
+
+export function TelegramProvider({
+  children,
+  debug = false,
+}: TelegramProviderProps) {
+  const [isReady, setIsReady] = useState(false);
+  const [user, setUser] = useState<TelegramUser | null>(null);
+  const [rawInitData, setRawInitData] = useState<string | null>(null);
+  const [initDataUnsafe, setInitDataUnsafe] = useState<Record<string, unknown> | null>(null);
+  const [platform, setPlatform] = useState('unknown');
+  const [version, setVersion] = useState('0.0');
+  const [theme, setTheme] = useState<TelegramTheme | null>(null);
+  const [colorScheme, setColorScheme] = useState<'light' | 'dark'>('dark');
+  const [viewportState, setViewportState] = useState<TelegramViewport | null>(null);
+  const [isExpanded, setIsExpanded] = useState(false);
+  const [safeAreaInsets, setSafeAreaInsets] = useState({
+    top: 0,
+    bottom: 0,
+    left: 0,
+    right: 0,
+  });
+
+  // Initialize Telegram Mini App SDK
+  useEffect(() => {
+    const initTelegram = async () => {
+      try {
+        // Check if we're in Telegram environment
+        if (typeof window === 'undefined') return;
+
+        // Initialize the SDK
+        init();
+
+        // Get launch params
+        const launchParams = retrieveLaunchParams();
+
+        if (debug) {
+          console.log('[Telegram] Launch params:', launchParams);
+        }
+
+        // Set platform and version
+        setPlatform(launchParams.tgWebAppPlatform || 'unknown');
+        setVersion(launchParams.tgWebAppVersion || '0.0');
+
+        // Get init data
+        if (initData.raw()) {
+          setRawInitData(initData.raw() || null);
+
+          const userData = initData.user();
+          if (userData) {
+            setUser({
+              id: userData.id,
+              firstName: userData.first_name,
+              lastName: userData.last_name,
+              username: userData.username,
+              languageCode: userData.language_code,
+              isPremium: userData.is_premium,
+              photoUrl: userData.photo_url,
+              allowsWriteToPm: userData.allows_write_to_pm,
+            });
+          }
+
+          setInitDataUnsafe({
+            user: userData,
+            queryId: initData.queryId(),
+            authDate: initData.authDate(),
+            hash: initData.hash(),
+            startParam: initData.startParam(),
+          });
+        }
+
+        // Set theme
+        updateTheme();
+
+        // Subscribe to theme changes
+        themeParams.mount();
+        const unsubscribeTheme = themeParams.bindCssVars();
+
+        // Set viewport
+        viewport.mount();
+        updateViewport();
+
+        // Subscribe to viewport changes
+        viewport.bindCssVars();
+
+        // Mount mini app and set ready
+        miniApp.mount();
+        miniApp.ready();
+        setIsReady(true);
+
+        // Expand by default
+        if (!viewport.isExpanded()) {
+          viewport.expand();
+        }
+        setIsExpanded(viewport.isExpanded());
+
+        // Setup safe area
+        const safeArea = viewport.safeAreaInsets();
+        if (safeArea) {
+          setSafeAreaInsets({
+            top: safeArea.top,
+            bottom: safeArea.bottom,
+            left: safeArea.left,
+            right: safeArea.right,
+          });
+        }
+
+        if (debug) {
+          console.log('[Telegram] SDK initialized successfully');
+        }
+
+        return () => {
+          unsubscribeTheme();
+        };
+      } catch (error) {
+        console.error('[Telegram] Failed to initialize SDK:', error);
+        // Still mark as ready for development outside Telegram
+        setIsReady(true);
+      }
+    };
+
+    initTelegram();
+  }, [debug]);
+
+  const updateTheme = useCallback(() => {
+    try {
+      const params = themeParams.state();
+      if (params) {
+        setTheme({
+          colorScheme: miniApp.isDark() ? 'dark' : 'light',
+          backgroundColor: params.bgColor || '#ffffff',
+          secondaryBackgroundColor: params.secondaryBgColor || '#f0f0f0',
+          textColor: params.textColor || '#000000',
+          hintColor: params.hintColor || '#999999',
+          linkColor: params.linkColor || '#2481cc',
+          buttonColor: params.buttonColor || '#2481cc',
+          buttonTextColor: params.buttonTextColor || '#ffffff',
+          headerBackgroundColor: params.headerBgColor || '#ffffff',
+          accentTextColor: params.accentTextColor || '#2481cc',
+          sectionBackgroundColor: params.sectionBgColor || '#ffffff',
+          sectionHeaderTextColor: params.sectionHeaderTextColor || '#999999',
+          subtitleTextColor: params.subtitleTextColor || '#999999',
+          destructiveTextColor: params.destructiveTextColor || '#ff3b30',
+        });
+        setColorScheme(miniApp.isDark() ? 'dark' : 'light');
+      }
+    } catch (error) {
+      console.error('[Telegram] Failed to update theme:', error);
+    }
+  }, []);
+
+  const updateViewport = useCallback(() => {
+    try {
+      setViewportState({
+        height: viewport.height(),
+        width: viewport.width(),
+        stableHeight: viewport.stableHeight(),
+        isExpanded: viewport.isExpanded(),
+      });
+      setIsExpanded(viewport.isExpanded());
+    } catch (error) {
+      console.error('[Telegram] Failed to update viewport:', error);
+    }
+  }, []);
+
+  // Actions
+  const expand = useCallback(() => {
+    try {
+      viewport.expand();
+      setIsExpanded(true);
+    } catch (error) {
+      console.error('[Telegram] Failed to expand:', error);
+    }
+  }, []);
+
+  const close = useCallback(() => {
+    try {
+      miniApp.close();
+    } catch (error) {
+      console.error('[Telegram] Failed to close:', error);
+    }
+  }, []);
+
+  const showAlert = useCallback(async (message: string) => {
+    try {
+      // Use window.Telegram.WebApp for popup support
+      const WebApp = (window as unknown as { Telegram?: { WebApp?: { showAlert: (message: string, callback?: () => void) => void } } }).Telegram?.WebApp;
+      if (WebApp?.showAlert) {
+        return new Promise<void>((resolve) => {
+          WebApp.showAlert(message, () => resolve());
+        });
+      }
+      window.alert(message);
+    } catch (error) {
+      console.error('[Telegram] Failed to show alert:', error);
+      window.alert(message);
+    }
+  }, []);
+
+  const showConfirm = useCallback(async (message: string): Promise<boolean> => {
+    try {
+      // Use window.Telegram.WebApp for popup support
+      const WebApp = (window as unknown as { Telegram?: { WebApp?: { showConfirm: (message: string, callback?: (confirmed: boolean) => void) => void } } }).Telegram?.WebApp;
+      if (WebApp?.showConfirm) {
+        return new Promise<boolean>((resolve) => {
+          WebApp.showConfirm(message, (confirmed) => resolve(confirmed));
+        });
+      }
+      return window.confirm(message);
+    } catch (error) {
+      console.error('[Telegram] Failed to show confirm:', error);
+      return window.confirm(message);
+    }
+  }, []);
+
+  const openLink = useCallback(
+    (url: string, options?: { tryInstantView?: boolean }) => {
+      try {
+        postEvent('web_app_open_link', {
+          url,
+          try_instant_view: options?.tryInstantView,
+        });
+      } catch (error) {
+        console.error('[Telegram] Failed to open link:', error);
+        window.open(url, '_blank');
+      }
+    },
+    []
+  );
+
+  const openTelegramLink = useCallback((url: string) => {
+    try {
+      postEvent('web_app_open_tg_link', { path_full: url });
+    } catch (error) {
+      console.error('[Telegram] Failed to open Telegram link:', error);
+    }
+  }, []);
+
+  const shareUrl = useCallback((url: string, text?: string) => {
+    try {
+      const shareText = text ? `${text}\n${url}` : url;
+      postEvent('web_app_open_tg_link', {
+        path_full: `/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(shareText)}`,
+      });
+    } catch (error) {
+      console.error('[Telegram] Failed to share URL:', error);
+    }
+  }, []);
+
+  // Back button
+  const showBackButton = useCallback(() => {
+    try {
+      backButton.mount();
+      backButton.show();
+    } catch (error) {
+      console.error('[Telegram] Failed to show back button:', error);
+    }
+  }, []);
+
+  const hideBackButton = useCallback(() => {
+    try {
+      backButton.hide();
+    } catch (error) {
+      console.error('[Telegram] Failed to hide back button:', error);
+    }
+  }, []);
+
+  const onBackButtonClick = useCallback((callback: () => void) => {
+    try {
+      const off = backButton.onClick(callback);
+      return off;
+    } catch (error) {
+      console.error('[Telegram] Failed to set back button handler:', error);
+      return () => {};
+    }
+  }, []);
+
+  // Main button
+  const showMainButton = useCallback((text: string, onClick: () => void) => {
+    try {
+      mainButton.mount();
+      mainButton.setParams({
+        text,
+        isVisible: true,
+        isEnabled: true,
+      });
+      mainButton.onClick(onClick);
+    } catch (error) {
+      console.error('[Telegram] Failed to show main button:', error);
+    }
+  }, []);
+
+  const hideMainButton = useCallback(() => {
+    try {
+      mainButton.setParams({ isVisible: false });
+    } catch (error) {
+      console.error('[Telegram] Failed to hide main button:', error);
+    }
+  }, []);
+
+  const setMainButtonLoading = useCallback((loading: boolean) => {
+    try {
+      mainButton.setParams({
+        isLoaderVisible: loading,
+        isEnabled: !loading,
+      });
+    } catch (error) {
+      console.error('[Telegram] Failed to set main button loading:', error);
+    }
+  }, []);
+
+  // Haptic feedback
+  const haptic = useMemo(
+    () => ({
+      impactOccurred: (style: 'light' | 'medium' | 'heavy' | 'rigid' | 'soft') => {
+        try {
+          postEvent('web_app_trigger_haptic_feedback', {
+            type: 'impact',
+            impact_style: style,
+          });
+        } catch (error) {
+          console.error('[Telegram] Failed to trigger haptic:', error);
+        }
+      },
+      notificationOccurred: (type: 'error' | 'success' | 'warning') => {
+        try {
+          postEvent('web_app_trigger_haptic_feedback', {
+            type: 'notification',
+            notification_type: type,
+          });
+        } catch (error) {
+          console.error('[Telegram] Failed to trigger haptic:', error);
+        }
+      },
+      selectionChanged: () => {
+        try {
+          postEvent('web_app_trigger_haptic_feedback', {
+            type: 'selection_change',
+          });
+        } catch (error) {
+          console.error('[Telegram] Failed to trigger haptic:', error);
+        }
+      },
+    }),
+    []
+  );
+
+  const value = useMemo<TelegramContext>(
+    () => ({
+      user,
+      initData: rawInitData,
+      initDataUnsafe,
+      isReady,
+      isExpanded,
+      platform,
+      version,
+      theme,
+      colorScheme,
+      viewport: viewportState,
+      safeAreaInsets,
+      expand,
+      close,
+      showAlert,
+      showConfirm,
+      openLink,
+      openTelegramLink,
+      shareUrl,
+      showBackButton,
+      hideBackButton,
+      onBackButtonClick,
+      showMainButton,
+      hideMainButton,
+      setMainButtonLoading,
+      haptic,
+    }),
+    [
+      user,
+      rawInitData,
+      initDataUnsafe,
+      isReady,
+      isExpanded,
+      platform,
+      version,
+      theme,
+      colorScheme,
+      viewportState,
+      safeAreaInsets,
+      expand,
+      close,
+      showAlert,
+      showConfirm,
+      openLink,
+      openTelegramLink,
+      shareUrl,
+      showBackButton,
+      hideBackButton,
+      onBackButtonClick,
+      showMainButton,
+      hideMainButton,
+      setMainButtonLoading,
+      haptic,
+    ]
+  );
+
+  return (
+    <TelegramContext.Provider value={value}>
+      {children}
+    </TelegramContext.Provider>
+  );
+}

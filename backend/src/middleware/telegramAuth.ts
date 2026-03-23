@@ -1,0 +1,254 @@
+import type { Request, Response, NextFunction } from 'express';
+import { validateAndParseInitData, type TelegramUser } from '../utils/telegram.js';
+import { verifyToken, type JwtPayload } from '../utils/jwt.js';
+import { sendError, ErrorCodes } from '../utils/response.js';
+import { createChildLogger } from '../utils/logger.js';
+import { prisma } from '../utils/db.js';
+import { sessionService } from '../services/cache/session.service.js';
+import type { User } from '@prisma/client';
+
+const logger = createChildLogger('telegram-auth');
+
+// Extend Express Request type
+declare global {
+  namespace Express {
+    interface Request {
+      user?: User;
+      telegramUser?: TelegramUser;
+      jwtPayload?: JwtPayload;
+      sessionToken?: string;
+    }
+  }
+}
+
+/**
+ * Extract token from Authorization header
+ */
+function extractBearerToken(req: Request): string | null {
+  const authHeader = req.headers.authorization;
+  if (!authHeader?.startsWith('Bearer ')) {
+    return null;
+  }
+  return authHeader.slice(7);
+}
+
+/**
+ * Extract Telegram initData from header
+ */
+function extractInitData(req: Request): string | null {
+  // Check custom header first
+  const initDataHeader = req.headers['x-telegram-init-data'];
+  if (typeof initDataHeader === 'string' && initDataHeader.length > 0) {
+    return initDataHeader;
+  }
+
+  // Check query parameter (for WebSocket connections)
+  const initDataQuery = req.query.initData;
+  if (typeof initDataQuery === 'string' && initDataQuery.length > 0) {
+    return initDataQuery;
+  }
+
+  return null;
+}
+
+/**
+ * Middleware to authenticate requests via JWT token
+ * Use this for API calls after initial authentication
+ */
+export function authenticateJwt(req: Request, res: Response, next: NextFunction): void {
+  const token = extractBearerToken(req);
+
+  if (!token) {
+    sendError(res, ErrorCodes.UNAUTHORIZED, 'Authentication required', 401);
+    return;
+  }
+
+  const payload = verifyToken(token);
+
+  if (!payload) {
+    sendError(res, ErrorCodes.INVALID_TOKEN, 'Invalid or expired token', 401);
+    return;
+  }
+
+  req.jwtPayload = payload;
+  req.sessionToken = token;
+
+  // Load user asynchronously
+  loadUser(payload.userId)
+    .then((user) => {
+      if (!user) {
+        sendError(res, ErrorCodes.UNAUTHORIZED, 'User not found', 401);
+        return;
+      }
+
+      if (user.isBanned) {
+        sendError(res, ErrorCodes.FORBIDDEN, 'Account suspended', 403);
+        return;
+      }
+
+      req.user = user;
+      next();
+    })
+    .catch((error) => {
+      logger.error({ error }, 'Failed to load user');
+      sendError(res, ErrorCodes.INTERNAL_ERROR, 'Authentication error', 500);
+    });
+}
+
+/**
+ * Middleware to authenticate requests via Telegram initData
+ * Use this for initial authentication from Mini App
+ */
+export function authenticateTelegram(req: Request, res: Response, next: NextFunction): void {
+  const initData = extractInitData(req);
+
+  if (!initData) {
+    sendError(res, ErrorCodes.UNAUTHORIZED, 'Telegram initData required', 401);
+    return;
+  }
+
+  const { valid, data, error } = validateAndParseInitData(initData, {
+    maxAgeSeconds: 86400, // 24 hours for development flexibility
+  });
+
+  if (!valid || !data?.user) {
+    logger.warn({ error }, 'Invalid Telegram initData');
+    sendError(res, ErrorCodes.INVALID_TOKEN, error ?? 'Invalid initData', 401);
+    return;
+  }
+
+  req.telegramUser = data.user;
+
+  next();
+}
+
+/**
+ * Optional authentication - populates user if token present, but doesn't require it
+ */
+export function optionalAuth(req: Request, res: Response, next: NextFunction): void {
+  const token = extractBearerToken(req);
+
+  if (!token) {
+    next();
+    return;
+  }
+
+  const payload = verifyToken(token);
+
+  if (!payload) {
+    next();
+    return;
+  }
+
+  req.jwtPayload = payload;
+  req.sessionToken = token;
+
+  loadUser(payload.userId)
+    .then((user) => {
+      if (user && !user.isBanned) {
+        req.user = user;
+      }
+      next();
+    })
+    .catch((error) => {
+      logger.error({ error }, 'Failed to load user in optional auth');
+      next();
+    });
+}
+
+/**
+ * Require user to be a creator
+ */
+export function requireCreator(req: Request, res: Response, next: NextFunction): void {
+  if (!req.user) {
+    sendError(res, ErrorCodes.UNAUTHORIZED, 'Authentication required', 401);
+    return;
+  }
+
+  if (!req.user.isCreator) {
+    sendError(res, ErrorCodes.FORBIDDEN, 'Creator access required', 403);
+    return;
+  }
+
+  next();
+}
+
+/**
+ * Require user to have Plus subscription
+ */
+export function requirePlus(req: Request, res: Response, next: NextFunction): void {
+  if (!req.user) {
+    sendError(res, ErrorCodes.UNAUTHORIZED, 'Authentication required', 401);
+    return;
+  }
+
+  if (!req.user.isPlus) {
+    sendError(res, ErrorCodes.PAYMENT_REQUIRED, 'Plus subscription required', 402);
+    return;
+  }
+
+  // Check if Plus has expired
+  if (req.user.plusExpiresAt && req.user.plusExpiresAt < new Date()) {
+    sendError(res, ErrorCodes.SUBSCRIPTION_EXPIRED, 'Plus subscription expired', 402);
+    return;
+  }
+
+  next();
+}
+
+/**
+ * Require verified creator status
+ */
+export function requireVerifiedCreator(req: Request, res: Response, next: NextFunction): void {
+  if (!req.user) {
+    sendError(res, ErrorCodes.UNAUTHORIZED, 'Authentication required', 401);
+    return;
+  }
+
+  if (!req.user.isCreator || !req.user.creatorVerified) {
+    sendError(res, ErrorCodes.FORBIDDEN, 'Verified creator status required', 403);
+    return;
+  }
+
+  next();
+}
+
+/**
+ * Check if user can access adult content
+ */
+export function requireAdultEnabled(req: Request, res: Response, next: NextFunction): void {
+  if (!req.user) {
+    sendError(res, ErrorCodes.UNAUTHORIZED, 'Authentication required', 401);
+    return;
+  }
+
+  if (!req.user.isAdultEnabled) {
+    sendError(res, ErrorCodes.FORBIDDEN, 'Adult content access not enabled', 403);
+    return;
+  }
+
+  next();
+}
+
+/**
+ * Load user from database
+ */
+async function loadUser(userId: string): Promise<User | null> {
+  return prisma.user.findUnique({
+    where: { id: userId },
+  });
+}
+
+/**
+ * Update user's last active timestamp
+ */
+export async function updateLastActive(userId: string): Promise<void> {
+  try {
+    await prisma.user.update({
+      where: { id: userId },
+      data: { lastActiveAt: new Date() },
+    });
+  } catch (error) {
+    logger.error({ error, userId }, 'Failed to update lastActiveAt');
+  }
+}
