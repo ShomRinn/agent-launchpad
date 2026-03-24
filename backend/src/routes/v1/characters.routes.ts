@@ -43,6 +43,25 @@ const createCharacterSchema = z.object({
   visibility: z.nativeEnum(Visibility).default(Visibility.PUBLIC),
 });
 
+const updateCharacterSchema = z.object({
+  name: z.string().min(2).max(50).optional(),
+  tagline: z.string().min(10).max(150).optional(),
+  description: z.string().max(2000).optional().nullable(),
+  systemPrompt: z.string().min(50).max(4000).optional(),
+  welcomeMessage: z.string().min(10).max(1000).optional(),
+  creativity: z.number().min(0).max(1).optional(),
+  genres: z.array(z.nativeEnum(Genre)).min(1).max(3).optional(),
+  languages: z.array(z.string().length(2)).min(1).optional(),
+  isAdult: z.boolean().optional(),
+  topicsToAvoid: z.array(z.string()).optional(),
+  hasVoice: z.boolean().optional(),
+  voiceStyle: z.string().optional().nullable(),
+  hasPhoto: z.boolean().optional(),
+  artStyle: z.string().optional().nullable(),
+  accessLevel: z.nativeEnum(AccessLevel).optional(),
+  visibility: z.nativeEnum(Visibility).optional(),
+});
+
 /**
  * GET /api/v1/characters
  * List public characters with filters
@@ -225,6 +244,112 @@ router.get('/trending', optionalAuth, async (req: Request, res: Response) => {
 });
 
 /**
+ * POST /api/v1/characters
+ * Create a new character (requires creator status)
+ */
+router.post(
+  '/',
+  authenticateJwt,
+  requireCreator,
+  validate({ body: createCharacterSchema }),
+  async (req: Request, res: Response) => {
+    try {
+      if (!req.user) {
+        sendError(res, ErrorCodes.UNAUTHORIZED, 'Not authenticated', 401);
+        return;
+      }
+
+      const data = req.body as z.infer<typeof createCharacterSchema>;
+
+      // Check for duplicate name
+      const existing = await prisma.character.findUnique({
+        where: {
+          creatorId_name: {
+            creatorId: req.user.id,
+            name: data.name,
+          },
+        },
+      });
+
+      if (existing) {
+        sendError(res, ErrorCodes.ALREADY_EXISTS, 'Character with this name already exists', 409);
+        return;
+      }
+
+      // Create character
+      const character = await prisma.character.create({
+        data: {
+          ...data,
+          creatorId: req.user.id,
+          status: CharacterStatus.DRAFT,
+        },
+      });
+
+      // Invalidate creator's character cache
+      await characterCache.invalidateCreatorCharacters(req.user.id);
+
+      sendSuccess(res, { character }, 201);
+    } catch (error) {
+      logger.error({ error }, 'Failed to create character');
+      sendError(res, ErrorCodes.INTERNAL_ERROR, 'Failed to create character', 500);
+    }
+  }
+);
+
+/**
+ * GET /api/v1/characters/my
+ * Get current user's characters (creator only)
+ * NOTE: Must be registered BEFORE /:id to avoid being caught by the param route.
+ */
+router.get('/my', authenticateJwt, requireCreator, async (req: Request, res: Response) => {
+  try {
+    if (!req.user) {
+      sendError(res, ErrorCodes.UNAUTHORIZED, 'Not authenticated', 401);
+      return;
+    }
+
+    const characters = await prisma.character.findMany({
+      where: {
+        creatorId: req.user.id,
+        status: { not: CharacterStatus.DELETED },
+      },
+      orderBy: { createdAt: 'desc' },
+      include: {
+        botInstance: {
+          select: { status: true },
+        },
+      },
+    });
+
+    sendSuccess(res, {
+      characters: characters.map((c) => ({
+        id: c.id,
+        name: c.name,
+        tagline: c.tagline,
+        avatarUrl: c.avatarUrl,
+        gradientIndex: c.gradientIndex,
+        status: c.status,
+        accessLevel: c.accessLevel,
+        visibility: c.visibility,
+        avgRating: c.avgRating,
+        reviewCount: c.reviewCount,
+        totalMessages: c.totalMessages,
+        totalUsers: c.totalUsers,
+        totalRevenue: c.totalRevenue,
+        hasVoice: c.hasVoice,
+        hasPhoto: c.hasPhoto,
+        botStatus: c.botInstance?.status ?? 'OFFLINE',
+        createdAt: c.createdAt,
+        publishedAt: c.publishedAt,
+      })),
+    });
+  } catch (error) {
+    logger.error({ error }, 'Failed to get my characters');
+    sendError(res, ErrorCodes.INTERNAL_ERROR, 'Failed to get characters', 500);
+  }
+});
+
+/**
  * GET /api/v1/characters/:id
  * Get character details
  */
@@ -244,13 +369,21 @@ router.get('/:id', optionalAuth, async (req: Request<{ id: string }>, res: Respo
       },
     });
 
-    if (!character) {
+    if (!character || character.status === CharacterStatus.DELETED) {
       sendError(res, ErrorCodes.NOT_FOUND, 'Character not found', 404);
       return;
     }
 
-    // Check visibility
-    if (character.visibility === Visibility.PRIVATE && character.creatorId !== req.user?.id) {
+    const isOwner = req.user?.id === character.creatorId;
+
+    // Non-published characters are only visible to their creator
+    if (character.status !== CharacterStatus.PUBLISHED && !isOwner) {
+      sendError(res, ErrorCodes.NOT_FOUND, 'Character not found', 404);
+      return;
+    }
+
+    // Check visibility — PRIVATE characters are creator-only, UNLISTED are accessible by direct link
+    if (character.visibility === Visibility.PRIVATE && !isOwner) {
       sendError(res, ErrorCodes.NOT_FOUND, 'Character not found', 404);
       return;
     }
@@ -310,106 +443,291 @@ router.get('/:id', optionalAuth, async (req: Request<{ id: string }>, res: Respo
 });
 
 /**
- * POST /api/v1/characters
- * Create a new character (requires creator status)
+ * PUT /api/v1/characters/:id
+ * Update a character (creator only)
  */
-router.post(
-  '/',
+router.put(
+  '/:id',
   authenticateJwt,
   requireCreator,
-  validate({ body: createCharacterSchema }),
-  async (req: Request, res: Response) => {
+  validate({ body: updateCharacterSchema }),
+  async (req: Request<{ id: string }>, res: Response) => {
     try {
       if (!req.user) {
         sendError(res, ErrorCodes.UNAUTHORIZED, 'Not authenticated', 401);
         return;
       }
 
-      const data = req.body as z.infer<typeof createCharacterSchema>;
+      const { id } = req.params;
+      const data = req.body as z.infer<typeof updateCharacterSchema>;
 
-      // Check for duplicate name
-      const existing = await prisma.character.findUnique({
-        where: {
-          creatorId_name: {
-            creatorId: req.user.id,
-            name: data.name,
-          },
-        },
-      });
+      // Find character and verify ownership
+      const character = await prisma.character.findUnique({ where: { id } });
 
-      if (existing) {
-        sendError(res, ErrorCodes.ALREADY_EXISTS, 'Character with this name already exists', 409);
+      if (!character) {
+        sendError(res, ErrorCodes.NOT_FOUND, 'Character not found', 404);
         return;
       }
 
-      // Create character
-      const character = await prisma.character.create({
+      if (character.creatorId !== req.user.id) {
+        sendError(res, ErrorCodes.FORBIDDEN, 'You can only edit your own characters', 403);
+        return;
+      }
+
+      if (character.status === CharacterStatus.DELETED) {
+        sendError(res, ErrorCodes.NOT_FOUND, 'Character not found', 404);
+        return;
+      }
+
+      // Check name uniqueness if name is being changed
+      if (data.name && data.name !== character.name) {
+        const existing = await prisma.character.findUnique({
+          where: {
+            creatorId_name: {
+              creatorId: req.user.id,
+              name: data.name,
+            },
+          },
+        });
+
+        if (existing) {
+          sendError(res, ErrorCodes.ALREADY_EXISTS, 'Character with this name already exists', 409);
+          return;
+        }
+      }
+
+      // If character is published and critical fields change, revert to draft
+      const criticalFields = ['systemPrompt', 'isAdult', 'hasVoice', 'hasPhoto'] as const;
+      let statusOverride: CharacterStatus | undefined;
+      if (character.status === CharacterStatus.PUBLISHED) {
+        const hasCriticalChange = criticalFields.some(
+          (field) => data[field] !== undefined && data[field] !== (character as Record<string, unknown>)[field]
+        );
+        if (hasCriticalChange) {
+          statusOverride = CharacterStatus.DRAFT;
+        }
+      }
+
+      const updated = await prisma.character.update({
+        where: { id },
         data: {
           ...data,
-          creatorId: req.user.id,
-          status: CharacterStatus.DRAFT,
+          ...(statusOverride ? { status: statusOverride } : {}),
         },
       });
 
-      // Invalidate creator's character cache
-      await characterCache.invalidateCreatorCharacters(req.user.id);
+      // Invalidate caches
+      await Promise.all([
+        characterCache.invalidateCharacter(id),
+        characterCache.invalidateCreatorCharacters(req.user.id),
+        characterCache.invalidateAllLists(),
+      ]);
 
-      sendSuccess(res, { character }, 201);
+      sendSuccess(res, {
+        character: updated,
+        ...(statusOverride ? { notice: 'Character reverted to draft due to critical field changes. Please re-publish.' } : {}),
+      });
     } catch (error) {
-      logger.error({ error }, 'Failed to create character');
-      sendError(res, ErrorCodes.INTERNAL_ERROR, 'Failed to create character', 500);
+      logger.error({ error }, 'Failed to update character');
+      sendError(res, ErrorCodes.INTERNAL_ERROR, 'Failed to update character', 500);
     }
   }
 );
 
 /**
- * GET /api/v1/characters/my
- * Get current user's characters (creator only)
+ * DELETE /api/v1/characters/:id
+ * Soft delete a character (creator only)
  */
-router.get('/my', authenticateJwt, requireCreator, async (req: Request, res: Response) => {
-  try {
-    if (!req.user) {
-      sendError(res, ErrorCodes.UNAUTHORIZED, 'Not authenticated', 401);
-      return;
+router.delete(
+  '/:id',
+  authenticateJwt,
+  requireCreator,
+  async (req: Request<{ id: string }>, res: Response) => {
+    try {
+      if (!req.user) {
+        sendError(res, ErrorCodes.UNAUTHORIZED, 'Not authenticated', 401);
+        return;
+      }
+
+      const { id } = req.params;
+
+      const character = await prisma.character.findUnique({ where: { id } });
+
+      if (!character) {
+        sendError(res, ErrorCodes.NOT_FOUND, 'Character not found', 404);
+        return;
+      }
+
+      if (character.creatorId !== req.user.id) {
+        sendError(res, ErrorCodes.FORBIDDEN, 'You can only delete your own characters', 403);
+        return;
+      }
+
+      if (character.status === CharacterStatus.DELETED) {
+        sendError(res, ErrorCodes.NOT_FOUND, 'Character not found', 404);
+        return;
+      }
+
+      await prisma.character.update({
+        where: { id },
+        data: { status: CharacterStatus.DELETED },
+      });
+
+      // Invalidate caches
+      await Promise.all([
+        characterCache.invalidateCharacter(id),
+        characterCache.invalidateCreatorCharacters(req.user.id),
+        characterCache.invalidateAllLists(),
+      ]);
+
+      sendSuccess(res, { message: 'Character deleted' });
+    } catch (error) {
+      logger.error({ error }, 'Failed to delete character');
+      sendError(res, ErrorCodes.INTERNAL_ERROR, 'Failed to delete character', 500);
     }
-
-    const characters = await prisma.character.findMany({
-      where: { creatorId: req.user.id },
-      orderBy: { createdAt: 'desc' },
-      include: {
-        botInstance: {
-          select: { status: true },
-        },
-      },
-    });
-
-    sendSuccess(res, {
-      characters: characters.map((c) => ({
-        id: c.id,
-        name: c.name,
-        tagline: c.tagline,
-        avatarUrl: c.avatarUrl,
-        gradientIndex: c.gradientIndex,
-        status: c.status,
-        accessLevel: c.accessLevel,
-        visibility: c.visibility,
-        avgRating: c.avgRating,
-        reviewCount: c.reviewCount,
-        totalMessages: c.totalMessages,
-        totalUsers: c.totalUsers,
-        totalRevenue: c.totalRevenue,
-        hasVoice: c.hasVoice,
-        hasPhoto: c.hasPhoto,
-        botStatus: c.botInstance?.status ?? 'OFFLINE',
-        createdAt: c.createdAt,
-        publishedAt: c.publishedAt,
-      })),
-    });
-  } catch (error) {
-    logger.error({ error }, 'Failed to get my characters');
-    sendError(res, ErrorCodes.INTERNAL_ERROR, 'Failed to get characters', 500);
   }
-});
+);
+
+/**
+ * POST /api/v1/characters/:id/publish
+ * Publish a draft or paused character
+ */
+router.post(
+  '/:id/publish',
+  authenticateJwt,
+  requireCreator,
+  async (req: Request<{ id: string }>, res: Response) => {
+    try {
+      if (!req.user) {
+        sendError(res, ErrorCodes.UNAUTHORIZED, 'Not authenticated', 401);
+        return;
+      }
+
+      const { id } = req.params;
+
+      const character = await prisma.character.findUnique({ where: { id } });
+
+      if (!character) {
+        sendError(res, ErrorCodes.NOT_FOUND, 'Character not found', 404);
+        return;
+      }
+
+      if (character.creatorId !== req.user.id) {
+        sendError(res, ErrorCodes.FORBIDDEN, 'You can only publish your own characters', 403);
+        return;
+      }
+
+      const publishableStatuses: CharacterStatus[] = [CharacterStatus.DRAFT, CharacterStatus.PAUSED];
+      if (!publishableStatuses.includes(character.status)) {
+        sendError(
+          res,
+          ErrorCodes.BAD_REQUEST,
+          `Cannot publish a character with status "${character.status}". Only DRAFT or PAUSED characters can be published.`,
+          400
+        );
+        return;
+      }
+
+      // Validate required fields for publishing
+      const missing: string[] = [];
+      if (!character.name) missing.push('name');
+      if (!character.tagline) missing.push('tagline');
+      if (!character.systemPrompt) missing.push('systemPrompt');
+      if (!character.welcomeMessage) missing.push('welcomeMessage');
+      if (character.genres.length === 0) missing.push('genres');
+
+      if (missing.length > 0) {
+        sendError(
+          res,
+          ErrorCodes.VALIDATION_ERROR,
+          `Character is missing required fields: ${missing.join(', ')}`,
+          400,
+          { missingFields: missing }
+        );
+        return;
+      }
+
+      const updated = await prisma.character.update({
+        where: { id },
+        data: {
+          status: CharacterStatus.PUBLISHED,
+          publishedAt: character.publishedAt ?? new Date(),
+        },
+      });
+
+      // Invalidate caches
+      await Promise.all([
+        characterCache.invalidateCharacter(id),
+        characterCache.invalidateCreatorCharacters(req.user.id),
+        characterCache.invalidateAllLists(),
+      ]);
+
+      sendSuccess(res, { character: updated });
+    } catch (error) {
+      logger.error({ error }, 'Failed to publish character');
+      sendError(res, ErrorCodes.INTERNAL_ERROR, 'Failed to publish character', 500);
+    }
+  }
+);
+
+/**
+ * POST /api/v1/characters/:id/unpublish
+ * Take a published character offline (sets to PAUSED)
+ */
+router.post(
+  '/:id/unpublish',
+  authenticateJwt,
+  requireCreator,
+  async (req: Request<{ id: string }>, res: Response) => {
+    try {
+      if (!req.user) {
+        sendError(res, ErrorCodes.UNAUTHORIZED, 'Not authenticated', 401);
+        return;
+      }
+
+      const { id } = req.params;
+
+      const character = await prisma.character.findUnique({ where: { id } });
+
+      if (!character) {
+        sendError(res, ErrorCodes.NOT_FOUND, 'Character not found', 404);
+        return;
+      }
+
+      if (character.creatorId !== req.user.id) {
+        sendError(res, ErrorCodes.FORBIDDEN, 'You can only unpublish your own characters', 403);
+        return;
+      }
+
+      if (character.status !== CharacterStatus.PUBLISHED) {
+        sendError(
+          res,
+          ErrorCodes.BAD_REQUEST,
+          `Cannot unpublish a character with status "${character.status}". Only PUBLISHED characters can be unpublished.`,
+          400
+        );
+        return;
+      }
+
+      const updated = await prisma.character.update({
+        where: { id },
+        data: { status: CharacterStatus.PAUSED },
+      });
+
+      // Invalidate caches
+      await Promise.all([
+        characterCache.invalidateCharacter(id),
+        characterCache.invalidateCreatorCharacters(req.user.id),
+        characterCache.invalidateAllLists(),
+      ]);
+
+      sendSuccess(res, { character: updated });
+    } catch (error) {
+      logger.error({ error }, 'Failed to unpublish character');
+      sendError(res, ErrorCodes.INTERNAL_ERROR, 'Failed to unpublish character', 500);
+    }
+  }
+);
 
 /**
  * POST /api/v1/characters/:id/favorite

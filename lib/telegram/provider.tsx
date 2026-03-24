@@ -94,6 +94,8 @@ export function TelegramProvider({
 
   // Initialize Telegram Mini App SDK
   useEffect(() => {
+    let cleanupRef: (() => void) | undefined;
+
     const initTelegram = async () => {
       try {
         // Check if we're in Telegram environment
@@ -143,45 +145,58 @@ export function TelegramProvider({
         // Set theme
         updateTheme();
 
-        // Subscribe to theme changes
-        themeParams.mount();
-        const unsubscribeTheme = themeParams.bindCssVars();
+        // Mount SDK components — wrap each in try-catch to handle
+        // React strict mode double-invoking effects (concurrent mount calls)
+        const safeMountAndBind = (
+          component: { isMounted: () => boolean; mount: () => void },
+          bindCssVars?: () => (() => void),
+        ): (() => void) | undefined => {
+          try {
+            if (!component.isMounted()) component.mount();
+          } catch { /* already mounting */ }
+          try {
+            return bindCssVars?.();
+          } catch { return undefined; }
+        };
 
-        // Set viewport
-        viewport.mount();
+        const unsubscribeTheme = safeMountAndBind(themeParams, () => themeParams.bindCssVars());
+        safeMountAndBind(viewport, () => viewport.bindCssVars());
         updateViewport();
-
-        // Subscribe to viewport changes
-        viewport.bindCssVars();
-
-        // Mount mini app and set ready
-        miniApp.mount();
+        safeMountAndBind(miniApp);
         miniApp.ready();
         setIsReady(true);
 
         // Expand by default
-        if (!viewport.isExpanded()) {
-          viewport.expand();
+        try {
+          if (!viewport.isExpanded()) {
+            viewport.expand();
+          }
+          setIsExpanded(viewport.isExpanded());
+        } catch (e) {
+          console.warn('[Telegram] viewport expand failed:', e);
         }
-        setIsExpanded(viewport.isExpanded());
 
         // Setup safe area
-        const safeArea = viewport.safeAreaInsets();
-        if (safeArea) {
-          setSafeAreaInsets({
-            top: safeArea.top,
-            bottom: safeArea.bottom,
-            left: safeArea.left,
-            right: safeArea.right,
-          });
+        try {
+          const safeArea = viewport.safeAreaInsets();
+          if (safeArea) {
+            setSafeAreaInsets({
+              top: safeArea.top,
+              bottom: safeArea.bottom,
+              left: safeArea.left,
+              right: safeArea.right,
+            });
+          }
+        } catch (e) {
+          console.warn('[Telegram] safeAreaInsets failed:', e);
         }
 
         if (debug) {
           console.log('[Telegram] SDK initialized successfully');
         }
 
-        return () => {
-          unsubscribeTheme();
+        cleanupRef = () => {
+          unsubscribeTheme?.();
         };
       } catch (error) {
         console.error('[Telegram] Failed to initialize SDK:', error);
@@ -191,6 +206,10 @@ export function TelegramProvider({
     };
 
     initTelegram();
+
+    return () => {
+      cleanupRef?.();
+    };
   }, [debug]);
 
   const updateTheme = useCallback(() => {
