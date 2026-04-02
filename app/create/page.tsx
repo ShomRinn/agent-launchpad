@@ -1889,23 +1889,72 @@ function Step4Rules({
 // ============================================================================
 function Step5Launch({
   data,
+  draftId,
   onBack,
   onPublish,
+  onSaveDraft,
 }: {
   data: WizardData
+  draftId: string | null
   onBack: () => void
-  onPublish: () => void
+  onPublish: () => Promise<{ botUsername?: string } | void>
+  onSaveDraft: () => void
 }) {
-  const [testMessage, setTestMessage] = useState("")
+  const router = useRouter()
+  const [isPublishing, setIsPublishing] = useState(false)
   const [isPublished, setIsPublished] = useState(false)
+  const [publishError, setPublishError] = useState<string | null>(null)
+  const [botUsername, setBotUsername] = useState<string | null>(null)
+
+  const hasToken = !!data.botToken
+  const hasInfo = !!(data.name && data.tagline)
+  const hasPersonality = !!(data.systemPrompt && data.systemPrompt.length >= 50)
+  const hasWelcome = !!(data.welcomeMessage && data.welcomeMessage.length >= 10)
+  const allRequired = hasInfo && hasPersonality && hasWelcome
 
   const checklist = [
-    { label: "Bot Token", value: data.botToken ? "Connected" : "Missing", status: data.botToken ? "success" : "error" },
-    { label: "Character Info", value: data.name && data.tagline ? "Complete" : "Incomplete", status: data.name && data.tagline ? "success" : "error" },
-    { label: "Personality", value: data.systemPrompt ? "Defined" : "Missing", status: data.systemPrompt ? "success" : "warning" },
-    { label: "Capabilities", value: `Text${data.hasVoice ? ", Voice" : ""}${data.hasPhoto ? ", Photo" : ""}`, status: "success" },
-    { label: "Access", value: data.accessLevel === "free" ? "Free" : "Plus Only", status: "success" },
+    { label: "Character Info", value: hasInfo ? "Complete" : "Incomplete", status: hasInfo ? "success" : "error" },
+    { label: "Personality", value: hasPersonality ? "Defined" : "Missing", status: hasPersonality ? "success" : "error" },
+    { label: "Welcome Message", value: hasWelcome ? "Set" : "Missing", status: hasWelcome ? "success" : "error" },
+    { label: "Bot Token", value: hasToken ? "Provided" : "Not yet (optional)", status: hasToken ? "success" : "warning" },
+    { label: "Capabilities", value: `Text${data.hasVoice ? ", Voice" : ""}${data.hasPhoto ? ", Photo" : ""}`, status: "success" as const },
+    { label: "Access", value: data.accessLevel === "free" ? "Free" : "Plus Only", status: "success" as const },
   ]
+
+  const handlePublish = async () => {
+    if (!draftId) {
+      setPublishError("No character draft found. Please go back and try again.")
+      return
+    }
+    if (!allRequired) {
+      setPublishError("Please complete all required fields before publishing.")
+      return
+    }
+
+    setIsPublishing(true)
+    setPublishError(null)
+
+    try {
+      const result = await onPublish()
+      setBotUsername(result?.botUsername ?? null)
+      setIsPublished(true)
+    } catch (err) {
+      setPublishError(err instanceof Error ? err.message : "Failed to publish. Please try again.")
+    } finally {
+      setIsPublishing(false)
+    }
+  }
+
+  const handleShare = useCallback(() => {
+    const shareUrl = `https://t.me/${botUsername}`
+    const shareText = `Check out ${data.name} on Agent Launchpad!`
+
+    if (botUsername && typeof navigator !== "undefined" && navigator.share) {
+      navigator.share({ title: data.name, text: shareText, url: shareUrl }).catch(() => {})
+    } else if (botUsername) {
+      navigator.clipboard.writeText(shareUrl).catch(() => {})
+    }
+  }, [botUsername, data.name])
 
   if (isPublished) {
     return (
@@ -1914,15 +1963,45 @@ function Step5Launch({
           <PartyPopper className="w-10 h-10 text-success" />
         </div>
         <h2 className="text-2xl font-bold mb-2">Character Published!</h2>
-        <p className="text-sm text-muted-foreground mb-8">
+        <p className="text-sm text-muted-foreground mb-2">
           {data.name} is now live and ready to chat.
         </p>
-        <Link
-          href="/my-characters"
-          className="w-full py-3 rounded-xl bg-primary text-primary-foreground font-semibold text-sm hover:opacity-90 transition-opacity text-center block"
-        >
-          View My Characters
-        </Link>
+        {botUsername && (
+          <p className="text-sm text-primary font-medium mb-6">
+            @{botUsername}
+          </p>
+        )}
+        {!botUsername && (
+          <p className="text-xs text-muted-foreground mb-6">
+            You can connect a bot token later from My Characters.
+          </p>
+        )}
+
+        <div className="w-full space-y-3">
+          {botUsername && (
+            <a
+              href={`https://t.me/${botUsername}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full py-3 rounded-xl bg-secondary text-secondary-foreground font-semibold text-sm hover:opacity-90 transition-opacity text-center block"
+            >
+              Open Bot in Telegram
+            </a>
+          )}
+          <button
+            onClick={handleShare}
+            className="w-full py-3 rounded-xl border border-border font-semibold text-sm hover:bg-muted transition-colors flex items-center justify-center gap-2"
+          >
+            <Send className="w-4 h-4" />
+            Share Character
+          </button>
+          <Link
+            href="/my-characters"
+            className="w-full py-3 rounded-xl bg-primary text-primary-foreground font-semibold text-sm hover:opacity-90 transition-opacity text-center block"
+          >
+            View My Characters
+          </Link>
+        </div>
       </div>
     )
   }
@@ -1977,42 +2056,87 @@ function Step5Launch({
                 </span>
               </div>
               <p className="text-xs text-muted-foreground line-clamp-2">{data.tagline || "Character tagline..."}</p>
+              <div className="flex items-center gap-1.5 mt-2">
+                <div className="flex items-center gap-0.5 text-[10px] text-muted-foreground">
+                  <MessageSquare className="w-3 h-3" /> Text
+                </div>
+                {data.hasVoice && (
+                  <div className="flex items-center gap-0.5 text-[10px] text-muted-foreground">
+                    <Mic className="w-3 h-3" /> Voice
+                  </div>
+                )}
+                {data.hasPhoto && (
+                  <div className="flex items-center gap-0.5 text-[10px] text-muted-foreground">
+                    <Camera className="w-3 h-3" /> Photo
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         </div>
 
-        {/* Test Chat */}
-        <div>
-          <h3 className="font-semibold text-sm mb-3">Test Your Character</h3>
-          <div className="flex gap-2">
-            <input
-              type="text"
-              placeholder="Type a test message..."
-              value={testMessage}
-              onChange={(e) => setTestMessage(e.target.value)}
-              className="flex-1 bg-input border border-border rounded-xl px-4 py-2 text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/50"
-            />
-            <button className="w-10 h-10 rounded-xl bg-secondary text-secondary-foreground flex items-center justify-center hover:opacity-90 transition-opacity">
-              <Send className="w-4 h-4" />
-            </button>
+        {/* Welcome Message Preview */}
+        {data.welcomeMessage && (
+          <div>
+            <h3 className="font-semibold text-sm mb-3">Welcome Message Preview</h3>
+            <div className="bg-card rounded-xl p-3 border border-border">
+              <div className="flex gap-2">
+                <div className={`w-8 h-8 rounded-full bg-gradient-to-br ${gradients[data.selectedGradient % gradients.length]} flex items-center justify-center shrink-0`}>
+                  <span className="text-[10px] font-bold text-white/90">
+                    {(data.name || "??").split(/\s+/).slice(0, 2).map((w: string) => w.charAt(0).toUpperCase()).join("")}
+                  </span>
+                </div>
+                <div className="max-w-[85%] bg-muted rounded-2xl rounded-tl-sm px-3 py-2 text-sm">
+                  {data.welcomeMessage}
+                </div>
+              </div>
+            </div>
           </div>
-        </div>
+        )}
+
+        {/* Publish Error */}
+        {publishError && (
+          <div className="flex items-center gap-2 p-3 bg-destructive/10 rounded-xl text-sm text-destructive">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            {publishError}
+          </div>
+        )}
       </div>
 
       {/* Bottom Actions */}
       <div className="fixed bottom-0 left-0 right-0 z-50 bg-card backdrop-blur-sm border-t border-border p-4 pb-8 space-y-2">
+        <div className="flex gap-3">
+          <button
+            type="button"
+            onClick={onBack}
+            className="flex-1 py-3 rounded-xl font-semibold text-sm border border-border hover:bg-muted transition-colors"
+          >
+            Back
+          </button>
+          <button
+            onClick={handlePublish}
+            disabled={isPublishing || !allRequired}
+            className="flex-[2] py-3 rounded-xl font-semibold text-sm bg-primary text-primary-foreground disabled:opacity-50 disabled:cursor-not-allowed hover:opacity-90 transition-opacity flex items-center justify-center gap-2"
+          >
+            {isPublishing ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                Publishing...
+              </>
+            ) : (
+              <>
+                <Sparkles className="w-4 h-4" />
+                Publish Character
+              </>
+            )}
+          </button>
+        </div>
         <button
-          onClick={() => {
-            onPublish()
-            setIsPublished(true)
-          }}
-          className="w-full py-3 rounded-xl font-semibold text-sm bg-primary text-primary-foreground hover:opacity-90 transition-opacity flex items-center justify-center gap-2"
+          onClick={onSaveDraft}
+          disabled={isPublishing}
+          className="w-full py-2 text-xs text-muted-foreground hover:text-foreground transition-colors"
         >
-          <Sparkles className="w-4 h-4" />
-          Publish Character
-        </button>
-        <button className="w-full py-2 text-xs text-muted-foreground hover:text-foreground transition-colors">
-          Save as Draft
+          Save as Draft & Exit
         </button>
       </div>
     </div>
@@ -2088,8 +2212,28 @@ export default function CreateCharacterPage() {
     setStep(step + 1)
   }
 
-  const handlePublish = () => {
-    console.log("Publishing character:", data, "draftId:", draftId)
+  const handlePublish = async (): Promise<{ botUsername?: string } | void> => {
+    if (!draftId) throw new Error("No character draft found")
+
+    // Ensure all final data is saved before publishing
+    await updateDraft(draftId, {
+      topicsToAvoid: data.topicsToAvoid,
+      accessLevel: data.accessLevel === "plus" ? "PLUS_ONLY" : "FREE",
+      visibility: data.visibility === "unlisted" ? "UNLISTED" : "PUBLIC",
+    })
+
+    // Publish the character
+    const result = await apiFetch<{ data: { character: { id: string; botUsername?: string | null } } }>(
+      `/characters/${draftId}/publish`,
+      { method: "POST" }
+    )
+
+    return { botUsername: result.data.character.botUsername ?? undefined }
+  }
+
+  const handleSaveDraft = () => {
+    // Draft is already auto-saved at each step, just navigate away
+    router.push("/my-characters")
   }
 
   return (
@@ -2114,7 +2258,7 @@ export default function CreateCharacterPage() {
       {step === 2 && <Step2Personality data={data} setData={setData} onNext={handleNext} onBack={handleBack} draftId={draftId} />}
       {step === 3 && <Step3Capabilities data={data} setData={setData} onNext={handleNext} onBack={handleBack} draftId={draftId} />}
       {step === 4 && <Step4Rules data={data} setData={setData} onNext={handleNext} onBack={handleBack} draftId={draftId} />}
-      {step === 5 && <Step5Launch data={data} onBack={handleBack} onPublish={handlePublish} />}
+      {step === 5 && <Step5Launch data={data} draftId={draftId} onBack={handleBack} onPublish={handlePublish} onSaveDraft={handleSaveDraft} />}
     </div>
   )
 }
