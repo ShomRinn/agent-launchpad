@@ -437,6 +437,68 @@ class AuthService {
   }
 
   /**
+   * Development-only login that creates/finds a test user without Telegram initData.
+   * Uses a fixed telegramId so the same dev user is reused across restarts.
+   */
+  async devLogin(deviceInfo?: DeviceInfo): Promise<LoginResult> {
+    const DEV_TELEGRAM_ID = BigInt(999999999);
+
+    let user = await prisma.user.findUnique({
+      where: { telegramId: DEV_TELEGRAM_ID },
+    });
+
+    let isNewUser = false;
+
+    if (!user) {
+      user = await prisma.user.create({
+        data: {
+          telegramId: DEV_TELEGRAM_ID,
+          username: 'dev_user',
+          firstName: 'Dev',
+          lastName: 'User',
+          languageCode: 'en',
+          isCreator: true,
+          bonusEnergy: DEFAULT_FREE_ENERGY,
+        },
+      });
+      isNewUser = true;
+      logger.info({ userId: user.id }, 'Dev user created');
+    }
+
+    await this.enforceSessionLimit(user.id);
+
+    const { token: sessionToken, session } = await sessionService.createSession({
+      userId: user.id,
+      telegramId: DEV_TELEGRAM_ID.toString(),
+      username: 'dev_user',
+      firstName: 'Dev',
+      isPlus: user.isPlus,
+      isCreator: user.isCreator,
+      deviceInfo: deviceInfo
+        ? {
+            platform: deviceInfo.platform,
+            version: deviceInfo.version,
+            userAgent: deviceInfo.userAgent,
+            ipAddress: deviceInfo.ipAddress,
+          }
+        : undefined,
+    });
+
+    const accessToken = generateToken({
+      userId: user.id,
+      telegramId: DEV_TELEGRAM_ID.toString(),
+      sessionId: sessionToken,
+    });
+
+    return {
+      accessToken,
+      user: this.mapUserToAuthUser(user),
+      session,
+      isNewUser,
+    };
+  }
+
+  /**
    * Map database User to AuthUser response
    */
   private mapUserToAuthUser(user: User): AuthUser {

@@ -6,6 +6,7 @@ import { validate } from '../../middleware/validate.js';
 import { authenticateJwt } from '../../middleware/telegramAuth.js';
 import { redisAuthRateLimiter } from '../../middleware/rateLimit.js';
 import { createChildLogger } from '../../utils/logger.js';
+import { isDev } from '../../config/index.js';
 
 const logger = createChildLogger('auth-routes');
 const router: IRouter = Router();
@@ -338,5 +339,36 @@ router.post('/verify', authenticateJwt, async (req: Request, res: Response) => {
     sendError(res, ErrorCodes.UNAUTHORIZED, 'Invalid token', 401);
   }
 });
+
+/**
+ * POST /api/v1/auth/dev-login
+ * Development-only endpoint that creates a test user without Telegram initData.
+ * NOT available in production.
+ */
+if (isDev) {
+  router.post('/dev-login', async (req: Request, res: Response) => {
+    try {
+      const result = await authService.devLogin({
+        platform: 'web-dev',
+        userAgent: req.headers['user-agent'],
+        ipAddress: (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() || req.ip,
+      });
+
+      logger.info(
+        { userId: result.user.id, isNewUser: result.isNewUser },
+        'Dev login successful'
+      );
+
+      sendSuccess(res, {
+        accessToken: result.accessToken,
+        user: result.user,
+        isNewUser: result.isNewUser,
+      });
+    } catch (error) {
+      logger.error({ error }, 'Dev login failed');
+      sendError(res, ErrorCodes.INTERNAL_ERROR, 'Dev login failed', 500);
+    }
+  });
+}
 
 export default router;

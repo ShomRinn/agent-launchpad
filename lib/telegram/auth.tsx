@@ -72,12 +72,15 @@ export function AuthProvider({
     }
   }, []);
 
-  // Auto-login when Telegram is ready
+  // Auto-login when Telegram is ready (or immediately in dev mode)
   useEffect(() => {
-    if (isReady && initData && autoLogin && !state.isAuthenticated && !state.isLoading) {
+    if (!isReady || !autoLogin || state.isAuthenticated || state.isLoading) return;
+
+    const isDevMode = process.env.NODE_ENV === 'development';
+    if (initData || isDevMode) {
       login();
     }
-  }, [isReady, initData, autoLogin, state.isAuthenticated, state.isLoading]);
+  }, [isReady, initData, autoLogin]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const verifyToken = async (token: string) => {
     try {
@@ -119,21 +122,27 @@ export function AuthProvider({
   };
 
   const login = useCallback(async () => {
-    if (!initData) {
-      setState((prev) => ({
-        ...prev,
-        isLoading: false,
-        error: 'No Telegram init data available',
-      }));
-      return;
-    }
-
     setState((prev) => ({ ...prev, isLoading: true, error: null }));
 
     try {
-      const response = await apiClient.post<LoginResponse>('/auth/login', {
-        initData,
-      });
+      let response: { data?: LoginResponse };
+
+      if (initData) {
+        // Normal Telegram login
+        response = await apiClient.post<LoginResponse>('/auth/login', {
+          initData,
+        });
+      } else if (process.env.NODE_ENV === 'development') {
+        // Dev mode: use dev-login endpoint (no Telegram required)
+        response = await apiClient.post<LoginResponse>('/auth/dev-login');
+      } else {
+        setState((prev) => ({
+          ...prev,
+          isLoading: false,
+          error: 'No Telegram init data available',
+        }));
+        return;
+      }
 
       if (response.data) {
         const { accessToken, user } = response.data;
