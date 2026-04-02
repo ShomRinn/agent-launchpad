@@ -74,6 +74,9 @@ enum Genre {
   HORROR
   MYSTERY
   EDUCATIONAL
+  ANIME
+  HELPER
+  ROLEPLAY
   OTHER
 }
 
