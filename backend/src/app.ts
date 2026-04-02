@@ -1,4 +1,5 @@
 import express from 'express';
+import path from 'path';
 import cors from 'cors';
 import helmet from 'helmet';
 import morgan from 'morgan';
@@ -54,6 +55,11 @@ export function createApp(): express.Application {
 
   // Rate limiting
   app.use(globalRateLimiter);
+
+  // Serve uploaded files in development (production uses S3/CDN)
+  if (isDev) {
+    app.use('/uploads', express.static(path.resolve('uploads')));
+  }
 
   // API routes
   app.use('/api', routes);

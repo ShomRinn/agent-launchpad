@@ -12,6 +12,7 @@ export interface CachedCharacter {
   tagline: string;
   description: string | null;
   avatarUrl: string | null;
+  thumbnailUrl: string | null;
   gradientIndex: number;
   creatorId: string;
   creatorUsername?: string;

@@ -1,5 +1,6 @@
 import { Router, type IRouter, type Request, type Response } from 'express';
 import { z } from 'zod';
+import multer from 'multer';
 import { prisma } from '../../utils/db.js';
 import { sendSuccess, sendError, sendPaginated, ErrorCodes } from '../../utils/response.js';
 import { validate } from '../../middleware/validate.js';
@@ -7,16 +8,65 @@ import { authenticateJwt, optionalAuth, requireCreator } from '../../middleware/
 import { characterCache, type CachedCharacter } from '../../services/cache/character.cache.js';
 import { createChildLogger } from '../../utils/logger.js';
 import { Genre, CharacterStatus, AccessLevel, Visibility, type Prisma } from '@prisma/client';
+import { validateCharacter, validateForPublish } from '../../services/character.service.js';
+import {
+  uploadAvatar,
+  deleteAvatar,
+  validateImageInput,
+  generateGradientAvatar,
+} from '../../services/image.service.js';
+import { uploadFile, generateKey } from '../../utils/storage.js';
 
 const logger = createChildLogger('characters-routes');
 const router: IRouter = Router();
 
-// Validation schemas
+// ============================================================================
+// SEARCH HELPERS
+// ============================================================================
+
+/**
+ * Highlight search terms in text by wrapping matches with <mark> tags.
+ * Returns null if text is null/undefined.
+ */
+function highlightMatches(text: string | null | undefined, search: string): string | null {
+  if (!text || !search) return text ?? null;
+  const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const regex = new RegExp(`(${escaped})`, 'gi');
+  return text.replace(regex, '<mark>$1</mark>');
+}
+
+/**
+ * Create a snippet around the first match in long text.
+ * Returns up to `maxLen` characters centered on the match.
+ */
+function createSnippet(text: string | null | undefined, search: string, maxLen = 150): string | null {
+  if (!text || !search) return null;
+  const lowerText = text.toLowerCase();
+  const lowerSearch = search.toLowerCase();
+  const idx = lowerText.indexOf(lowerSearch);
+  if (idx === -1) return null;
+
+  const start = Math.max(0, idx - Math.floor((maxLen - search.length) / 2));
+  const end = Math.min(text.length, start + maxLen);
+  let snippet = text.slice(start, end);
+  if (start > 0) snippet = '...' + snippet;
+  if (end < text.length) snippet = snippet + '...';
+  return highlightMatches(snippet, search);
+}
+
+// ============================================================================
+// VALIDATION SCHEMAS
+// ============================================================================
+
 const listQuerySchema = z.object({
-  page: z.coerce.number().min(1).default(1),
+  // Pagination — supports both offset and cursor
+  page: z.coerce.number().min(1).optional(),
+  cursor: z.string().optional(),
   limit: z.coerce.number().min(1).max(50).default(20),
-  search: z.string().optional(),
+  // Search & filters
+  search: z.string().max(100).optional(),
   genres: z.string().optional(), // comma-separated
+  languages: z.string().optional(), // comma-separated, e.g. "en,ru"
   accessLevel: z.nativeEnum(AccessLevel).optional(),
   hasVoice: z.coerce.boolean().optional(),
   hasPhoto: z.coerce.boolean().optional(),
@@ -63,8 +113,48 @@ const updateCharacterSchema = z.object({
 });
 
 /**
+ * GET /api/v1/characters/check-name
+ * Check if a character name is available for the current user.
+ */
+router.get('/check-name', authenticateJwt, async (req: Request, res: Response) => {
+  try {
+    if (!req.user) {
+      sendError(res, ErrorCodes.UNAUTHORIZED, 'Not authenticated', 401);
+      return;
+    }
+
+    const name = (req.query.name as string)?.trim();
+    const excludeId = req.query.excludeId as string | undefined;
+
+    if (!name || name.length < 2) {
+      sendSuccess(res, { available: true });
+      return;
+    }
+
+    const existing = await prisma.character.findUnique({
+      where: {
+        creatorId_name: { creatorId: req.user.id, name },
+      },
+      select: { id: true },
+    });
+
+    const available = !existing || (excludeId ? existing.id === excludeId : false);
+    sendSuccess(res, { available });
+  } catch (error) {
+    logger.error({ error }, 'Failed to check character name');
+    sendError(res, ErrorCodes.INTERNAL_ERROR, 'Failed to check name', 500);
+  }
+});
+
+/**
  * GET /api/v1/characters
- * List public characters with filters
+ * List public characters with advanced search, filtering, and pagination.
+ *
+ * Supports both offset-based (?page=2&limit=20) and cursor-based (?cursor=<id>&limit=20)
+ * pagination. When `cursor` is provided, offset params are ignored.
+ *
+ * Search covers name, tagline, and description (case-insensitive).
+ * When a search term is present, results include `highlights` with matched snippets.
  */
 router.get(
   '/',
@@ -73,104 +163,157 @@ router.get(
   async (req: Request, res: Response) => {
     try {
       const query = req.query as unknown as z.infer<typeof listQuerySchema>;
-      const page = query.page;
       const limit = query.limit;
+      const search = query.search?.trim();
+      const useCursor = !!query.cursor;
 
-      // Parse genres
-      const genres = query.genres?.split(',').filter((g): g is Genre =>
-        Object.values(Genre).includes(g as Genre)
-      );
-
-      // Build where clause
+      // ── Filters ──────────────────────────────────────────────────────
       const where: Prisma.CharacterWhereInput = {
         status: CharacterStatus.PUBLISHED,
         visibility: Visibility.PUBLIC,
       };
 
-      // Filter adult content
+      // Adult content
       if (!req.user?.isAdultEnabled) {
         where.isAdult = false;
       } else if (query.isAdult !== undefined) {
         where.isAdult = query.isAdult;
       }
 
+      // Genres (comma-separated)
+      const genres = query.genres?.split(',').filter((g): g is Genre =>
+        Object.values(Genre).includes(g as Genre)
+      );
       if (genres && genres.length > 0) {
         where.genres = { hasSome: genres };
       }
 
+      // Languages (comma-separated, e.g. "en,ru")
+      const languages = query.languages?.split(',').map((l) => l.trim().toLowerCase()).filter(Boolean);
+      if (languages && languages.length > 0) {
+        where.languages = { hasSome: languages };
+      }
+
+      // Access level
       if (query.accessLevel) {
         where.accessLevel = query.accessLevel;
       }
 
+      // Capabilities
       if (query.hasVoice !== undefined) {
         where.hasVoice = query.hasVoice;
       }
-
       if (query.hasPhoto !== undefined) {
         where.hasPhoto = query.hasPhoto;
       }
 
-      if (query.search) {
+      // Full-text search on name, tagline, description
+      if (search) {
         where.OR = [
-          { name: { contains: query.search, mode: 'insensitive' } },
-          { tagline: { contains: query.search, mode: 'insensitive' } },
+          { name: { contains: search, mode: 'insensitive' } },
+          { tagline: { contains: search, mode: 'insensitive' } },
+          { description: { contains: search, mode: 'insensitive' } },
         ];
       }
 
-      // Build orderBy
-      let orderBy: Prisma.CharacterOrderByWithRelationInput | Prisma.CharacterOrderByWithRelationInput[];
+      // ── Sorting ──────────────────────────────────────────────────────
+      // Every sort includes `id` as tiebreaker for stable cursor pagination.
+      let orderBy: Prisma.CharacterOrderByWithRelationInput[];
       switch (query.sortBy) {
         case 'rating':
-          orderBy = { avgRating: 'desc' };
+          orderBy = [{ avgRating: 'desc' }, { id: 'asc' }];
           break;
         case 'newest':
-          orderBy = { publishedAt: 'desc' };
+          orderBy = [{ publishedAt: 'desc' }, { id: 'asc' }];
           break;
         case 'messages':
-          orderBy = { totalMessages: 'desc' };
+          orderBy = [{ totalMessages: 'desc' }, { id: 'asc' }];
           break;
         case 'popular':
         default:
-          orderBy = [{ totalUsers: 'desc' }, { totalMessages: 'desc' }];
+          orderBy = [{ totalUsers: 'desc' }, { totalMessages: 'desc' }, { id: 'asc' }];
       }
 
-      // Query database
+      // ── Pagination ───────────────────────────────────────────────────
+      let skip: number;
+      let cursorObj: { id: string } | undefined;
+
+      if (useCursor) {
+        // Validate cursor exists before using it
+        const cursorExists = await prisma.character.findUnique({
+          where: { id: query.cursor! },
+          select: { id: true },
+        });
+        if (!cursorExists) {
+          sendError(res, ErrorCodes.BAD_REQUEST, 'Invalid cursor: character not found', 400);
+          return;
+        }
+        cursorObj = { id: query.cursor! };
+        skip = 1;
+      } else {
+        const page = query.page ?? 1;
+        skip = (page - 1) * limit;
+      }
+
+      // ── Execute ──────────────────────────────────────────────────────
       const [characters, total] = await Promise.all([
         prisma.character.findMany({
           where,
           orderBy,
-          skip: (page - 1) * limit,
           take: limit,
+          skip,
+          cursor: cursorObj,
           include: {
-            creator: {
-              select: { username: true },
-            },
+            creator: { select: { username: true } },
           },
         }),
         prisma.character.count({ where }),
       ]);
 
-      // Map to response format
-      const mapped = characters.map((c) => ({
-        id: c.id,
-        name: c.name,
-        tagline: c.tagline,
-        avatarUrl: c.avatarUrl,
-        gradientIndex: c.gradientIndex,
-        creatorUsername: c.creator.username,
-        genres: c.genres,
-        languages: c.languages,
-        isAdult: c.isAdult,
-        hasVoice: c.hasVoice,
-        hasPhoto: c.hasPhoto,
-        accessLevel: c.accessLevel,
-        avgRating: c.avgRating,
-        reviewCount: c.reviewCount,
-        totalMessages: c.totalMessages,
-        totalUsers: c.totalUsers,
-      }));
+      // ── Response mapping ─────────────────────────────────────────────
+      const mapped = characters.map((c) => {
+        const item: Record<string, unknown> = {
+          id: c.id,
+          name: c.name,
+          tagline: c.tagline,
+          description: c.description,
+          avatarUrl: c.avatarUrl,
+          thumbnailUrl: c.thumbnailUrl,
+          gradientIndex: c.gradientIndex,
+          creatorUsername: c.creator.username,
+          genres: c.genres,
+          languages: c.languages,
+          isAdult: c.isAdult,
+          hasVoice: c.hasVoice,
+          hasPhoto: c.hasPhoto,
+          accessLevel: c.accessLevel,
+          avgRating: c.avgRating,
+          reviewCount: c.reviewCount,
+          totalMessages: c.totalMessages,
+          totalUsers: c.totalUsers,
+        };
 
-      sendPaginated(res, mapped, { page, limit, total });
+        // Search result highlighting
+        if (search) {
+          item.highlights = {
+            name: highlightMatches(c.name, search),
+            tagline: highlightMatches(c.tagline, search),
+            description: createSnippet(c.description, search),
+          };
+        }
+
+        return item;
+      });
+
+      // ── Cursor for next page ─────────────────────────────────────────
+      const lastChar = characters.length === limit ? characters[characters.length - 1] : undefined;
+      const nextCursor = lastChar?.id ?? null;
+
+      if (useCursor) {
+        sendPaginated(res, mapped, { limit, total, nextCursor });
+      } else {
+        sendPaginated(res, mapped, { page: query.page ?? 1, limit, total, nextCursor });
+      }
     } catch (error) {
       logger.error({ error }, 'Failed to list characters');
       sendError(res, ErrorCodes.INTERNAL_ERROR, 'Failed to list characters', 500);
@@ -213,6 +356,7 @@ router.get('/trending', optionalAuth, async (req: Request, res: Response) => {
         tagline: c.tagline,
         description: c.description,
         avatarUrl: c.avatarUrl,
+        thumbnailUrl: c.thumbnailUrl,
         gradientIndex: c.gradientIndex,
         creatorId: c.creatorId,
         creatorUsername: c.creator.username ?? undefined,
@@ -261,18 +405,10 @@ router.post(
 
       const data = req.body as z.infer<typeof createCharacterSchema>;
 
-      // Check for duplicate name
-      const existing = await prisma.character.findUnique({
-        where: {
-          creatorId_name: {
-            creatorId: req.user.id,
-            name: data.name,
-          },
-        },
-      });
-
-      if (existing) {
-        sendError(res, ErrorCodes.ALREADY_EXISTS, 'Character with this name already exists', 409);
+      // Run content & business rule validation
+      const validation = await validateCharacter(data, req.user.id);
+      if (!validation.valid) {
+        sendError(res, ErrorCodes.VALIDATION_ERROR, 'Character validation failed', 400, validation.errors);
         return;
       }
 
@@ -327,6 +463,7 @@ router.get('/my', authenticateJwt, requireCreator, async (req: Request, res: Res
         name: c.name,
         tagline: c.tagline,
         avatarUrl: c.avatarUrl,
+        thumbnailUrl: c.thumbnailUrl,
         gradientIndex: c.gradientIndex,
         status: c.status,
         accessLevel: c.accessLevel,
@@ -415,6 +552,7 @@ router.get('/:id', optionalAuth, async (req: Request<{ id: string }>, res: Respo
         tagline: character.tagline,
         description: character.description,
         avatarUrl: character.avatarUrl,
+        thumbnailUrl: character.thumbnailUrl,
         gradientIndex: character.gradientIndex,
         creator: character.creator,
         botUsername: character.botUsername,
@@ -479,21 +617,11 @@ router.put(
         return;
       }
 
-      // Check name uniqueness if name is being changed
-      if (data.name && data.name !== character.name) {
-        const existing = await prisma.character.findUnique({
-          where: {
-            creatorId_name: {
-              creatorId: req.user.id,
-              name: data.name,
-            },
-          },
-        });
-
-        if (existing) {
-          sendError(res, ErrorCodes.ALREADY_EXISTS, 'Character with this name already exists', 409);
-          return;
-        }
+      // Run content & business rule validation (handles name uniqueness too)
+      const validation = await validateCharacter(data, req.user.id, id);
+      if (!validation.valid) {
+        sendError(res, ErrorCodes.VALIDATION_ERROR, 'Character validation failed', 400, validation.errors);
+        return;
       }
 
       // If character is published and critical fields change, revert to draft
@@ -628,22 +756,16 @@ router.post(
         return;
       }
 
-      // Validate required fields for publishing
-      const missing: string[] = [];
-      if (!character.name) missing.push('name');
-      if (!character.tagline) missing.push('tagline');
-      if (!character.systemPrompt) missing.push('systemPrompt');
-      if (!character.welcomeMessage) missing.push('welcomeMessage');
-      if (character.genres.length === 0) missing.push('genres');
-
-      if (missing.length > 0) {
-        sendError(
-          res,
-          ErrorCodes.VALIDATION_ERROR,
-          `Character is missing required fields: ${missing.join(', ')}`,
-          400,
-          { missingFields: missing }
-        );
+      // Validate required fields and content for publishing
+      const publishValidation = validateForPublish(character);
+      const contentValidation = await validateCharacter(
+        { systemPrompt: character.systemPrompt, welcomeMessage: character.welcomeMessage },
+        req.user.id,
+        id,
+      );
+      const allErrors = [...publishValidation.errors, ...contentValidation.errors];
+      if (allErrors.length > 0) {
+        sendError(res, ErrorCodes.VALIDATION_ERROR, 'Character is not ready for publishing', 400, allErrors);
         return;
       }
 
@@ -797,5 +919,210 @@ router.post('/:id/favorite', authenticateJwt, async (req: Request<{ id: string }
     sendError(res, ErrorCodes.INTERNAL_ERROR, 'Failed to update favorite', 500);
   }
 });
+
+// ============================================================================
+// AVATAR UPLOAD
+// ============================================================================
+
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 5 * 1024 * 1024 }, // 5 MB
+});
+
+/**
+ * POST /api/v1/characters/:id/avatar
+ * Upload or replace character avatar image.
+ * Accepts multipart/form-data with field name "avatar".
+ * Processes into 400px (full) + 128px (thumbnail) WebP.
+ */
+router.post(
+  '/:id/avatar',
+  authenticateJwt,
+  requireCreator,
+  upload.single('avatar'),
+  async (req: Request<{ id: string }>, res: Response) => {
+    try {
+      if (!req.user) {
+        sendError(res, ErrorCodes.UNAUTHORIZED, 'Not authenticated', 401);
+        return;
+      }
+
+      const { id } = req.params;
+
+      // Check character ownership
+      const character = await prisma.character.findUnique({ where: { id } });
+
+      if (!character || character.status === CharacterStatus.DELETED) {
+        sendError(res, ErrorCodes.NOT_FOUND, 'Character not found', 404);
+        return;
+      }
+
+      if (character.creatorId !== req.user.id) {
+        sendError(res, ErrorCodes.FORBIDDEN, 'You can only update your own characters', 403);
+        return;
+      }
+
+      if (!req.file) {
+        sendError(res, ErrorCodes.BAD_REQUEST, 'No image file provided. Send as multipart field "avatar"', 400);
+        return;
+      }
+
+      // Validate image
+      const validation = validateImageInput(req.file.buffer, req.file.mimetype);
+      if (!validation.valid) {
+        sendError(res, ErrorCodes.VALIDATION_ERROR, validation.error, 400);
+        return;
+      }
+
+      // Delete old avatar if exists
+      await deleteAvatar(character.avatarUrl, character.thumbnailUrl);
+
+      // Process & upload new avatar
+      const { avatarUrl, thumbnailUrl } = await uploadAvatar(id, req.file.buffer, req.file.mimetype);
+
+      // Update character record
+      const updated = await prisma.character.update({
+        where: { id },
+        data: { avatarUrl, thumbnailUrl },
+      });
+
+      // Invalidate caches
+      await Promise.all([
+        characterCache.invalidateCharacter(id),
+        characterCache.invalidateCreatorCharacters(req.user.id),
+      ]);
+
+      sendSuccess(res, {
+        avatarUrl: updated.avatarUrl,
+        thumbnailUrl: updated.thumbnailUrl,
+      });
+    } catch (error) {
+      logger.error({ error }, 'Failed to upload avatar');
+      sendError(res, ErrorCodes.INTERNAL_ERROR, 'Failed to upload avatar', 500);
+    }
+  },
+);
+
+/**
+ * DELETE /api/v1/characters/:id/avatar
+ * Remove character avatar (reverts to gradient default).
+ */
+router.delete(
+  '/:id/avatar',
+  authenticateJwt,
+  requireCreator,
+  async (req: Request<{ id: string }>, res: Response) => {
+    try {
+      if (!req.user) {
+        sendError(res, ErrorCodes.UNAUTHORIZED, 'Not authenticated', 401);
+        return;
+      }
+
+      const { id } = req.params;
+      const character = await prisma.character.findUnique({ where: { id } });
+
+      if (!character || character.status === CharacterStatus.DELETED) {
+        sendError(res, ErrorCodes.NOT_FOUND, 'Character not found', 404);
+        return;
+      }
+
+      if (character.creatorId !== req.user.id) {
+        sendError(res, ErrorCodes.FORBIDDEN, 'You can only update your own characters', 403);
+        return;
+      }
+
+      // Delete files from storage
+      await deleteAvatar(character.avatarUrl, character.thumbnailUrl);
+
+      // Clear URLs in DB
+      await prisma.character.update({
+        where: { id },
+        data: { avatarUrl: null, thumbnailUrl: null },
+      });
+
+      await Promise.all([
+        characterCache.invalidateCharacter(id),
+        characterCache.invalidateCreatorCharacters(req.user.id),
+      ]);
+
+      sendSuccess(res, { message: 'Avatar removed' });
+    } catch (error) {
+      logger.error({ error }, 'Failed to delete avatar');
+      sendError(res, ErrorCodes.INTERNAL_ERROR, 'Failed to delete avatar', 500);
+    }
+  },
+);
+
+/**
+ * POST /api/v1/characters/:id/avatar/generate
+ * Generate a gradient-based avatar from character initials.
+ * Useful for creating a default avatar without uploading.
+ */
+router.post(
+  '/:id/avatar/generate',
+  authenticateJwt,
+  requireCreator,
+  async (req: Request<{ id: string }>, res: Response) => {
+    try {
+      if (!req.user) {
+        sendError(res, ErrorCodes.UNAUTHORIZED, 'Not authenticated', 401);
+        return;
+      }
+
+      const { id } = req.params;
+      const character = await prisma.character.findUnique({ where: { id } });
+
+      if (!character || character.status === CharacterStatus.DELETED) {
+        sendError(res, ErrorCodes.NOT_FOUND, 'Character not found', 404);
+        return;
+      }
+
+      if (character.creatorId !== req.user.id) {
+        sendError(res, ErrorCodes.FORBIDDEN, 'You can only update your own characters', 403);
+        return;
+      }
+
+      // Delete old avatar if exists
+      await deleteAvatar(character.avatarUrl, character.thumbnailUrl);
+
+      // Generate initials from name
+      const initials = character.name
+        .split(/\s+/)
+        .slice(0, 2)
+        .map((w) => w.charAt(0).toUpperCase())
+        .join('');
+
+      // Generate full and thumb sizes
+      const [full, thumb] = await Promise.all([
+        generateGradientAvatar(initials, character.gradientIndex, 400),
+        generateGradientAvatar(initials, character.gradientIndex, 128),
+      ]);
+
+      const prefix = `avatars/${id}`;
+      const [avatarUrl, thumbnailUrl] = await Promise.all([
+        uploadFile(generateKey(prefix, '.webp'), full.buffer, full.contentType),
+        uploadFile(generateKey(`${prefix}/thumb`, '.webp'), thumb.buffer, thumb.contentType),
+      ]);
+
+      const updated = await prisma.character.update({
+        where: { id },
+        data: { avatarUrl, thumbnailUrl },
+      });
+
+      await Promise.all([
+        characterCache.invalidateCharacter(id),
+        characterCache.invalidateCreatorCharacters(req.user.id),
+      ]);
+
+      sendSuccess(res, {
+        avatarUrl: updated.avatarUrl,
+        thumbnailUrl: updated.thumbnailUrl,
+      });
+    } catch (error) {
+      logger.error({ error }, 'Failed to generate avatar');
+      sendError(res, ErrorCodes.INTERNAL_ERROR, 'Failed to generate avatar', 500);
+    }
+  },
+);
 
 export default router;

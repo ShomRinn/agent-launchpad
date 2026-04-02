@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, use, memo } from "react"
+import { useState, use, memo, useCallback } from "react"
 import Link from "next/link"
 import {
   ChevronLeft,
@@ -10,23 +10,75 @@ import {
   Camera,
   Heart,
   Share2,
-  Bookmark,
   Lock,
   Play,
   ThumbsUp,
   ThumbsDown,
-  Clock,
   Globe,
   Users,
   Zap,
   Send,
+  Loader2,
+  AlertCircle,
+  ExternalLink,
 } from "lucide-react"
-import { characters, getCharacterById } from "@/lib/characters"
 import { gradients, genreColors } from "@/components/app-shell"
+import {
+  useCharacter,
+  useToggleFavorite,
+  useSimilarCharacters,
+  type ApiCharacter,
+  type ApiCharacterDetail,
+} from "@/hooks/use-characters"
 
 // ============================================================================
-// COMPONENTS
+// CONSTANTS
 // ============================================================================
+
+const GENRE_DISPLAY: Record<string, string> = {
+  ROMANCE: "Romance",
+  ADVENTURE: "Adventure",
+  COMEDY: "Comedy",
+  DRAMA: "Drama",
+  FANTASY: "Fantasy",
+  SCI_FI: "Sci-Fi",
+  HORROR: "Horror",
+  MYSTERY: "Mystery",
+  EDUCATIONAL: "Educational",
+  OTHER: "Other",
+  ANIME: "Anime",
+  HELPER: "Helper",
+  ROLEPLAY: "Roleplay",
+  HISTORICAL: "Historical",
+}
+
+const langLabels: Record<string, string> = {
+  en: "English", ru: "Russian", es: "Spanish", de: "German", ja: "Japanese",
+  fr: "French", zh: "Chinese", ko: "Korean", pt: "Portuguese", ar: "Arabic",
+}
+
+function formatNumber(n: number): string {
+  if (n >= 1000000) return (n / 1000000).toFixed(1) + "M"
+  if (n >= 1000) return (n / 1000).toFixed(1) + "K"
+  return String(n)
+}
+
+function getInitials(name: string): string {
+  return name.split(/\s+/).slice(0, 2).map(w => w.charAt(0).toUpperCase()).join("")
+}
+
+function displayGenre(genre: string): string {
+  return GENRE_DISPLAY[genre] || genre
+}
+
+function displayLanguage(code: string): string {
+  return langLabels[code] || code.toUpperCase()
+}
+
+// ============================================================================
+// SUB-COMPONENTS
+// ============================================================================
+
 const InfoCard = memo(function InfoCard({ icon: Icon, label, value }: { icon: React.ElementType; label: string; value: string }) {
   return (
     <div className="p-3 bg-card rounded-xl">
@@ -39,22 +91,22 @@ const InfoCard = memo(function InfoCard({ icon: Icon, label, value }: { icon: Re
   )
 })
 
-const ReviewCard = memo(function ReviewCard({ name, rating, text, time, helpful, onVote }: { name: string; rating: number; text: string; time: string; helpful: number; onVote: (type: 'up' | 'down') => void }) {
-  const [voted, setVoted] = useState<'up' | 'down' | null>(null)
+const ReviewCard = memo(function ReviewCard({ name, rating, text, time, helpful, onVote }: { name: string; rating: number; text: string; time: string; helpful: number; onVote: (type: "up" | "down") => void }) {
+  const [voted, setVoted] = useState<"up" | "down" | null>(null)
   const [helpfulCount, setHelpfulCount] = useState(helpful)
-  
-  const handleVote = (type: 'up' | 'down') => {
+
+  const handleVote = (type: "up" | "down") => {
     if (voted === type) {
       setVoted(null)
-      if (type === 'up') setHelpfulCount(helpful)
+      if (type === "up") setHelpfulCount(helpful)
     } else {
       setVoted(type)
-      if (type === 'up') setHelpfulCount(helpful + 1)
+      if (type === "up") setHelpfulCount(helpful + 1)
       else setHelpfulCount(helpful)
     }
     onVote(type)
   }
-  
+
   return (
     <div className="bg-card rounded-xl p-3">
       <div className="flex items-center justify-between mb-2">
@@ -75,59 +127,133 @@ const ReviewCard = memo(function ReviewCard({ name, rating, text, time, helpful,
       </div>
       <p className="text-xs text-muted-foreground mb-2">{text}</p>
       <div className="flex items-center gap-3 text-muted-foreground">
-        <button 
-          onClick={() => handleVote('up')}
-          className={`flex items-center gap-1 text-[10px] transition-colors ${voted === 'up' ? 'text-primary' : 'hover:text-foreground'}`}
+        <button
+          onClick={() => handleVote("up")}
+          className={`flex items-center gap-1 text-[10px] transition-colors ${voted === "up" ? "text-primary" : "hover:text-foreground"}`}
         >
-          <ThumbsUp className={`w-3 h-3 ${voted === 'up' ? 'fill-primary' : ''}`} />
+          <ThumbsUp className={`w-3 h-3 ${voted === "up" ? "fill-primary" : ""}`} />
           {helpfulCount}
         </button>
-        <button 
-          onClick={() => handleVote('down')}
-          className={`flex items-center gap-1 text-[10px] transition-colors ${voted === 'down' ? 'text-destructive' : 'hover:text-foreground'}`}
+        <button
+          onClick={() => handleVote("down")}
+          className={`flex items-center gap-1 text-[10px] transition-colors ${voted === "down" ? "text-destructive" : "hover:text-foreground"}`}
         >
-          <ThumbsDown className={`w-3 h-3 ${voted === 'down' ? 'fill-destructive' : ''}`} />
+          <ThumbsDown className={`w-3 h-3 ${voted === "down" ? "fill-destructive" : ""}`} />
         </button>
       </div>
     </div>
   )
 })
 
+function SimilarCharacterCard({ character }: { character: ApiCharacter }) {
+  const gradient = gradients[character.gradientIndex % gradients.length]
+  const initials = getInitials(character.name)
+
+  return (
+    <Link
+      href={`/catalog/${character.id}`}
+      className="shrink-0 w-20 text-center"
+    >
+      {character.thumbnailUrl ? (
+        <img
+          src={character.thumbnailUrl}
+          alt={character.name}
+          className="w-14 h-14 mx-auto rounded-xl object-cover mb-1"
+        />
+      ) : (
+        <div className={`w-14 h-14 mx-auto rounded-xl bg-gradient-to-br ${gradient} flex items-center justify-center mb-1`}>
+          <span className="text-base font-bold text-white/90">{initials}</span>
+        </div>
+      )}
+      <p className="text-[10px] font-medium truncate">{character.name}</p>
+      <div className="flex items-center justify-center gap-0.5">
+        <Star className="w-2 h-2 fill-warning text-warning" />
+        <span className="text-[9px] text-muted-foreground">{character.avgRating.toFixed(1)}</span>
+      </div>
+    </Link>
+  )
+}
+
+// ============================================================================
+// LOADING SKELETON
+// ============================================================================
+
+function DetailSkeleton() {
+  return (
+    <div className="min-h-screen bg-background pb-24 animate-pulse">
+      <div className="h-48 bg-muted" />
+      <div className="px-4 pt-16 space-y-6">
+        <div className="text-center space-y-2">
+          <div className="h-6 w-40 bg-muted rounded mx-auto" />
+          <div className="h-4 w-24 bg-muted rounded mx-auto" />
+          <div className="h-8 w-32 bg-muted rounded-full mx-auto" />
+        </div>
+        <div className="h-24 bg-muted rounded-xl" />
+        <div className="grid grid-cols-2 gap-2">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <div key={i} className="h-16 bg-muted rounded-xl" />
+          ))}
+        </div>
+      </div>
+    </div>
+  )
+}
+
 // ============================================================================
 // MAIN PAGE
 // ============================================================================
+
 export default function CharacterDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params)
-  const [isFavorite, setIsFavorite] = useState(false)
-  const [isBookmarked, setIsBookmarked] = useState(false)
+  const { character, isLoading, error, mutate } = useCharacter(id)
+  const { toggleFavorite, isToggling } = useToggleFavorite(id)
+  const { characters: similarCharacters } = useSimilarCharacters(
+    character?.id ?? null,
+    character?.genres ?? [],
+  )
   const [showAllReviews, setShowAllReviews] = useState(false)
-  
-  const handleShare = async () => {
+
+  const handleShare = useCallback(async () => {
     if (navigator.share) {
       try {
         await navigator.share({
-          title: character?.name || 'Character',
-          text: character?.description || 'Check out this character!',
+          title: character?.name || "Character",
+          text: character?.tagline || "Check out this character!",
           url: window.location.href,
         })
       } catch {
-        // User cancelled or error
+        // User cancelled
       }
     } else {
-      // Fallback: copy to clipboard
-      navigator.clipboard.writeText(window.location.href)
-      alert('Link copied to clipboard!')
+      await navigator.clipboard.writeText(window.location.href)
     }
-  }
-  
-  const character = getCharacterById(id)
-  
-  if (!character) {
+  }, [character?.name, character?.tagline])
+
+  const handleFavorite = useCallback(async () => {
+    const result = await toggleFavorite()
+    if (result !== null) {
+      // Optimistically update the local SWR cache
+      mutate()
+    }
+  }, [toggleFavorite, mutate])
+
+  const handleStartChat = useCallback(() => {
+    if (character?.botUsername) {
+      window.open(`https://t.me/${character.botUsername}`, "_blank")
+    }
+  }, [character?.botUsername])
+
+  // Loading
+  if (isLoading) return <DetailSkeleton />
+
+  // Error
+  if (error) {
     return (
       <div className="min-h-screen bg-background flex items-center justify-center">
-        <div className="text-center">
-          <p className="text-muted-foreground">Character not found</p>
-          <Link href="/catalog" className="text-primary text-sm mt-2 hover:underline">
+        <div className="text-center px-6">
+          <AlertCircle className="w-12 h-12 text-destructive mx-auto mb-3" />
+          <p className="text-muted-foreground mb-3">Failed to load character</p>
+          <Link href="/catalog" className="text-primary text-sm hover:underline">
             Back to Catalog
           </Link>
         </div>
@@ -135,26 +261,63 @@ export default function CharacterDetailPage({ params }: { params: Promise<{ id: 
     )
   }
 
+  // 404
+  if (!character) {
+    return (
+      <div className="min-h-screen bg-background flex items-center justify-center">
+        <div className="text-center">
+          <p className="text-muted-foreground mb-2">Character not found</p>
+          <Link href="/catalog" className="text-primary text-sm hover:underline">
+            Back to Catalog
+          </Link>
+        </div>
+      </div>
+    )
+  }
+
+  const gradient = gradients[character.gradientIndex % gradients.length]
+  const initials = getInitials(character.name)
+  const isOnline = character.botStatus !== "OFFLINE"
+
+  // Placeholder reviews (review endpoints not yet implemented)
   const reviews = [
     { name: "StarGazer", rating: 5, text: "Amazing conversations! Really feels like talking to a friend.", time: "2h ago", helpful: 12 },
     { name: "NightOwl", rating: 4, text: "Great personality, responses are quick and engaging.", time: "1d ago", helpful: 8 },
     { name: "Dreamer", rating: 5, text: "Best character I've chatted with so far!", time: "3d ago", helpful: 24 },
   ]
-  
-  const ratingBars = [
-    { stars: 5, percent: 72 },
-    { stars: 4, percent: 18 },
-    { stars: 3, percent: 6 },
-    { stars: 2, percent: 2 },
-    { stars: 1, percent: 2 },
-  ]
+
+  const ratingBars = (() => {
+    // Generate approximate distribution from avgRating
+    const avg = character.avgRating
+    if (character.reviewCount === 0) return [
+      { stars: 5, percent: 0 },
+      { stars: 4, percent: 0 },
+      { stars: 3, percent: 0 },
+      { stars: 2, percent: 0 },
+      { stars: 1, percent: 0 },
+    ]
+    // Simple heuristic based on average
+    const fiveWeight = Math.max(0, (avg - 3) * 36)
+    const fourWeight = Math.max(0, 25 - Math.abs(avg - 4) * 10)
+    const threeWeight = Math.max(0, 15 - Math.abs(avg - 3) * 8)
+    const twoWeight = Math.max(0, 10 - avg * 2)
+    const oneWeight = Math.max(0, 5 - avg)
+    const total = fiveWeight + fourWeight + threeWeight + twoWeight + oneWeight || 1
+    return [
+      { stars: 5, percent: Math.round((fiveWeight / total) * 100) },
+      { stars: 4, percent: Math.round((fourWeight / total) * 100) },
+      { stars: 3, percent: Math.round((threeWeight / total) * 100) },
+      { stars: 2, percent: Math.round((twoWeight / total) * 100) },
+      { stars: 1, percent: Math.round((oneWeight / total) * 100) },
+    ]
+  })()
 
   return (
     <div className="min-h-screen bg-background pb-24">
       {/* Hero Section */}
-      <div className={`relative h-48 bg-gradient-to-br ${gradients[character.gradient]}`}>
+      <div className={`relative h-48 bg-gradient-to-br ${gradient}`}>
         <div className="absolute inset-0 bg-gradient-to-t from-background to-transparent" />
-        
+
         {/* Back Button */}
         <Link
           href="/catalog"
@@ -162,65 +325,82 @@ export default function CharacterDetailPage({ params }: { params: Promise<{ id: 
         >
           <ChevronLeft className="w-5 h-5" />
         </Link>
-        
+
         {/* Action Buttons */}
         <div className="absolute top-4 right-4 flex items-center gap-2 z-10">
           <button
-            onClick={() => setIsFavorite(!isFavorite)}
-            className="w-8 h-8 rounded-full bg-background/50 backdrop-blur-sm flex items-center justify-center"
+            onClick={handleFavorite}
+            disabled={isToggling}
+            className="w-8 h-8 rounded-full bg-background/50 backdrop-blur-sm flex items-center justify-center disabled:opacity-50"
           >
-            <Heart className={`w-4 h-4 ${isFavorite ? "fill-destructive text-destructive" : ""}`} />
+            <Heart className={`w-4 h-4 transition-colors ${character.isFavorited ? "fill-destructive text-destructive" : ""}`} />
           </button>
           <button
-            onClick={() => setIsBookmarked(!isBookmarked)}
-            className="w-8 h-8 rounded-full bg-background/50 backdrop-blur-sm flex items-center justify-center"
-          >
-            <Bookmark className={`w-4 h-4 ${isBookmarked ? "fill-primary text-primary" : ""}`} />
-          </button>
-          <button 
             onClick={handleShare}
             className="w-8 h-8 rounded-full bg-background/50 backdrop-blur-sm flex items-center justify-center"
           >
             <Share2 className="w-4 h-4" />
           </button>
         </div>
-        
+
         {/* Avatar */}
         <div className="absolute bottom-0 left-1/2 -translate-x-1/2 translate-y-1/2">
-          <div className={`w-24 h-24 rounded-2xl bg-gradient-to-br ${gradients[character.gradient]} flex items-center justify-center ring-4 ring-background shadow-xl`}>
-            <span className="text-3xl font-bold text-white/90">{character.initials}</span>
-          </div>
-          <div className={`absolute -bottom-1 -right-1 w-5 h-5 rounded-full ${character.online ? "bg-success" : "bg-muted-foreground"} ring-2 ring-background`} />
+          {character.avatarUrl ? (
+            <div className="relative">
+              <img
+                src={character.avatarUrl}
+                alt={character.name}
+                className="w-24 h-24 rounded-2xl object-cover ring-4 ring-background shadow-xl"
+              />
+              <div className={`absolute -bottom-1 -right-1 w-5 h-5 rounded-full ${isOnline ? "bg-success" : "bg-muted-foreground"} ring-2 ring-background`} />
+            </div>
+          ) : (
+            <div className="relative">
+              <div className={`w-24 h-24 rounded-2xl bg-gradient-to-br ${gradient} flex items-center justify-center ring-4 ring-background shadow-xl`}>
+                <span className="text-3xl font-bold text-white/90">{initials}</span>
+              </div>
+              <div className={`absolute -bottom-1 -right-1 w-5 h-5 rounded-full ${isOnline ? "bg-success" : "bg-muted-foreground"} ring-2 ring-background`} />
+            </div>
+          )}
         </div>
       </div>
-      
+
       {/* Content */}
       <div className="px-4 pt-16 space-y-6">
         {/* Header */}
         <div className="text-center">
           <div className="flex items-center justify-center gap-2 mb-1">
             <h1 className="text-xl font-bold">{character.name}</h1>
-            {character.badge && (
-              <>
-                {character.badge === "NEW" && <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-success text-success-foreground">NEW</span>}
-                {character.badge === "TRENDING" && <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-gradient-to-r from-orange-500 to-red-500 text-white">HOT</span>}
-                {character.badge === "18+" && <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-rose-900/80 text-rose-200">18+</span>}
-              </>
+            {character.isAdult && (
+              <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-rose-900/80 text-rose-200">18+</span>
             )}
           </div>
-          <p className="text-sm text-muted-foreground mb-2">{character.creator}</p>
-          
+          <p className="text-sm text-muted-foreground mb-0.5">
+            @{character.creator.username}
+            {character.creator.creatorVerified && (
+              <span className="ml-1 text-primary" title="Verified creator">✓</span>
+            )}
+          </p>
+          <p className="text-sm text-muted-foreground/80 mb-2">{character.tagline}</p>
+
           <div className="flex items-center justify-center gap-3 mb-3">
-            <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium ${genreColors[character.genre] || "bg-muted text-muted-foreground"}`}>
-              {character.genre}
-            </span>
+            <div className="flex items-center gap-1 flex-wrap justify-center">
+              {character.genres.map((g) => (
+                <span
+                  key={g}
+                  className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium ${genreColors[displayGenre(g)] || "bg-muted text-muted-foreground"}`}
+                >
+                  {displayGenre(g)}
+                </span>
+              ))}
+            </div>
             <div className="flex items-center gap-1">
               <Star className="w-4 h-4 fill-warning text-warning" />
-              <span className="font-semibold">{character.rating}</span>
-              <span className="text-muted-foreground text-sm">({character.reviews})</span>
+              <span className="font-semibold">{character.avgRating.toFixed(1)}</span>
+              <span className="text-muted-foreground text-sm">({formatNumber(character.reviewCount)})</span>
             </div>
           </div>
-          
+
           {/* Capabilities */}
           <div className="flex items-center justify-center gap-2">
             <div className="flex items-center gap-1 px-2 py-1 bg-card rounded-lg text-xs">
@@ -251,101 +431,96 @@ export default function CharacterDetailPage({ params }: { params: Promise<{ id: 
             )}
           </div>
         </div>
-        
+
         {/* Description */}
-        <div className="bg-card rounded-xl p-4">
-          <p className="text-sm leading-relaxed">{character.description}</p>
-        </div>
-        
+        {character.description && (
+          <div className="bg-card rounded-xl p-4">
+            <p className="text-sm leading-relaxed">{character.description}</p>
+          </div>
+        )}
+
         {/* Stats */}
         <div className="grid grid-cols-2 gap-2">
-          <InfoCard icon={MessageCircle} label="Total Messages" value={character.messages} />
-          <InfoCard icon={Users} label="Active Users" value={character.users} />
-          <InfoCard icon={Clock} label="Response Time" value={character.responseTime || "~2s"} />
-          <InfoCard icon={Globe} label="Languages" value={character.languages?.join(", ") || "English"} />
+          <InfoCard icon={MessageCircle} label="Total Messages" value={formatNumber(character.totalMessages)} />
+          <InfoCard icon={Users} label="Active Users" value={formatNumber(character.totalUsers)} />
+          <InfoCard icon={Heart} label="Favorites" value={formatNumber(character.totalFavorites)} />
+          <InfoCard icon={Globe} label="Languages" value={character.languages.map(displayLanguage).join(", ")} />
         </div>
-        
-        {/* Capabilities */}
-        {character.capabilities && (
+
+        {/* Sample Conversation */}
+        {character.welcomeMessage && (
           <div>
-            <h3 className="text-sm font-semibold mb-2">What I can help with</h3>
-            <div className="flex flex-wrap gap-2">
-              {character.capabilities.map((cap) => (
-                <span key={cap} className="px-2.5 py-1 bg-card rounded-lg text-xs">
-                  {cap}
-                </span>
-              ))}
+            <h3 className="text-sm font-semibold mb-2">Welcome Message</h3>
+            <div className="bg-card rounded-xl p-3 space-y-3">
+              <div className="flex gap-2">
+                {character.thumbnailUrl ? (
+                  <img
+                    src={character.thumbnailUrl}
+                    alt={character.name}
+                    className="w-6 h-6 rounded-full object-cover shrink-0"
+                  />
+                ) : (
+                  <div className={`w-6 h-6 rounded-full bg-gradient-to-br ${gradient} flex items-center justify-center shrink-0`}>
+                    <span className="text-[8px] font-bold text-white/90">{initials}</span>
+                  </div>
+                )}
+                <div className="max-w-[85%] bg-muted rounded-2xl rounded-tl-sm px-3 py-2 text-sm">
+                  {character.welcomeMessage}
+                </div>
+              </div>
+              {character.hasVoice && (
+                <div className="flex gap-2">
+                  <div className={`w-6 h-6 rounded-full bg-gradient-to-br ${gradient} flex items-center justify-center shrink-0`}>
+                    <span className="text-[8px] font-bold text-white/90">{initials}</span>
+                  </div>
+                  <div className="max-w-[80%] bg-muted rounded-2xl rounded-tl-sm px-3 py-2">
+                    <div className="flex items-center gap-2">
+                      <button className="w-6 h-6 rounded-full bg-secondary/20 flex items-center justify-center">
+                        <Play className="w-3 h-3 text-secondary ml-0.5" />
+                      </button>
+                      <div className="flex-1 h-4 flex items-center gap-0.5">
+                        {[8, 12, 6, 14, 5, 15, 7, 10, 13, 9, 11, 4, 8, 14, 6, 12, 5, 10, 7, 13].map((h, j) => (
+                          <div
+                            key={j}
+                            className="w-0.5 bg-secondary/60 rounded-full"
+                            style={{ height: `${h}px` }}
+                          />
+                        ))}
+                      </div>
+                      <span className="text-[10px] text-muted-foreground">0:04</span>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         )}
-        
-        {/* Sample Conversation */}
-        <div>
-          <h3 className="text-sm font-semibold mb-2">Sample Conversation</h3>
-          <div className="bg-card rounded-xl p-3 space-y-3">
-            <div className="flex justify-end">
-              <div className="max-w-[80%] bg-primary text-primary-foreground rounded-2xl rounded-tr-sm px-3 py-2 text-sm">
-                Hello! I heard you can help with advice?
-              </div>
-            </div>
-            <div className="flex gap-2">
-              <div className={`w-6 h-6 rounded-full bg-gradient-to-br ${gradients[character.gradient]} flex items-center justify-center shrink-0`}>
-                <span className="text-[8px] font-bold text-white/90">{character.initials}</span>
-              </div>
-              <div className="max-w-[80%] bg-muted rounded-2xl rounded-tl-sm px-3 py-2 text-sm">
-                Of course! I&apos;m here to listen and help you find your way. What&apos;s on your mind today?
-              </div>
-            </div>
-            {character.hasVoice && (
-              <div className="flex gap-2">
-                <div className={`w-6 h-6 rounded-full bg-gradient-to-br ${gradients[character.gradient]} flex items-center justify-center shrink-0`}>
-                  <span className="text-[8px] font-bold text-white/90">{character.initials}</span>
-                </div>
-                <div className="max-w-[80%] bg-muted rounded-2xl rounded-tl-sm px-3 py-2">
-                  <div className="flex items-center gap-2">
-                    <button className="w-6 h-6 rounded-full bg-secondary/20 flex items-center justify-center">
-                      <Play className="w-3 h-3 text-secondary ml-0.5" />
-                    </button>
-                    <div className="flex-1 h-4 flex items-center gap-0.5">
-                      {[8, 12, 6, 14, 5, 15, 7, 10, 13, 9, 11, 4, 8, 14, 6, 12, 5, 10, 7, 13].map((h, j) => (
-                        <div
-                          key={j}
-                          className="w-0.5 bg-secondary/60 rounded-full"
-                          style={{ height: `${h}px` }}
-                        />
-                      ))}
-                    </div>
-                    <span className="text-[10px] text-muted-foreground">0:04</span>
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-        
+
         {/* Reviews */}
         <div>
           <div className="flex items-center justify-between mb-3">
             <h3 className="text-sm font-semibold">Reviews</h3>
-            <button 
-              onClick={() => setShowAllReviews(!showAllReviews)}
-              className="text-xs text-primary hover:underline"
-            >
-              {showAllReviews ? "Show less" : "See all"}
-            </button>
+            {character.reviewCount > 0 && (
+              <button
+                onClick={() => setShowAllReviews(!showAllReviews)}
+                className="text-xs text-primary hover:underline"
+              >
+                {showAllReviews ? "Show less" : "See all"}
+              </button>
+            )}
           </div>
-          
+
           {/* Rating Summary */}
           <div className="bg-card rounded-xl p-3 mb-3">
             <div className="flex items-center gap-4">
               <div className="text-center">
-                <div className="text-3xl font-bold">{character.rating}</div>
+                <div className="text-3xl font-bold">{character.avgRating.toFixed(1)}</div>
                 <div className="flex items-center justify-center gap-0.5 mb-1">
                   {Array.from({ length: 5 }).map((_, i) => (
-                    <Star key={i} className={`w-3 h-3 ${i < Math.round(character.rating) ? "fill-warning text-warning" : "text-muted"}`} />
+                    <Star key={i} className={`w-3 h-3 ${i < Math.round(character.avgRating) ? "fill-warning text-warning" : "text-muted"}`} />
                   ))}
                 </div>
-                <div className="text-[10px] text-muted-foreground">{character.reviews} reviews</div>
+                <div className="text-[10px] text-muted-foreground">{formatNumber(character.reviewCount)} reviews</div>
               </div>
               <div className="flex-1 space-y-1">
                 {ratingBars.map((bar) => (
@@ -359,53 +534,45 @@ export default function CharacterDetailPage({ params }: { params: Promise<{ id: 
               </div>
             </div>
           </div>
-          
-          {/* Review Cards */}
-          <div className="space-y-2">
-            {(showAllReviews ? reviews : reviews.slice(0, 2)).map((review) => (
-              <ReviewCard 
-                key={review.name} 
-                {...review} 
-                onVote={() => {}}
-              />
-            ))}
-          </div>
-        </div>
-        
-        {/* Similar Characters */}
-        <div>
-          <h3 className="text-sm font-semibold mb-3">Similar Characters</h3>
-          <div className="flex gap-3 overflow-x-auto scrollbar-hide -mx-4 px-4 pb-2">
-            {characters
-              .filter(c => c.id !== character.id && c.genre === character.genre)
-              .slice(0, 4)
-              .map((c) => (
-                <Link
-                  key={c.id}
-                  href={`/catalog/${c.id}`}
-                  className="shrink-0 w-20 text-center"
-                >
-                  <div className={`w-14 h-14 mx-auto rounded-xl bg-gradient-to-br ${gradients[c.gradient]} flex items-center justify-center mb-1`}>
-                    <span className="text-base font-bold text-white/90">{c.initials}</span>
-                  </div>
-                  <p className="text-[10px] font-medium truncate">{c.name}</p>
-                  <div className="flex items-center justify-center gap-0.5">
-                    <Star className="w-2 h-2 fill-warning text-warning" />
-                    <span className="text-[9px] text-muted-foreground">{c.rating}</span>
-                  </div>
-                </Link>
+
+          {/* Review Cards (placeholder until review endpoints are implemented) */}
+          {character.reviewCount > 0 && (
+            <div className="space-y-2">
+              {(showAllReviews ? reviews : reviews.slice(0, 2)).map((review) => (
+                <ReviewCard
+                  key={review.name}
+                  {...review}
+                  onVote={() => {}}
+                />
               ))}
-          </div>
+            </div>
+          )}
+
+          {character.reviewCount === 0 && (
+            <p className="text-xs text-muted-foreground text-center py-4">No reviews yet</p>
+          )}
         </div>
+
+        {/* Similar Characters */}
+        {similarCharacters.length > 0 && (
+          <div>
+            <h3 className="text-sm font-semibold mb-3">Similar Characters</h3>
+            <div className="flex gap-3 overflow-x-auto scrollbar-hide -mx-4 px-4 pb-2">
+              {similarCharacters.map((c) => (
+                <SimilarCharacterCard key={c.id} character={c} />
+              ))}
+            </div>
+          </div>
+        )}
       </div>
-      
+
       {/* Fixed Bottom CTA */}
       <div className="fixed bottom-0 left-0 right-0 z-50 bg-card/95 backdrop-blur-md border-t border-border p-4 safe-area-bottom">
         <div className="flex items-center gap-3">
           <div className="flex-1">
             <div className="text-xs text-muted-foreground mb-0.5">Access</div>
             <div className="text-sm font-semibold flex items-center gap-1">
-              {character.price === "Free" ? (
+              {character.accessLevel === "FREE" ? (
                 <span className="text-success">Free</span>
               ) : (
                 <>
@@ -415,13 +582,20 @@ export default function CharacterDetailPage({ params }: { params: Promise<{ id: 
               )}
             </div>
           </div>
-          <Link
-            href="/chat"
-            className="flex-1 py-3 rounded-xl bg-primary text-primary-foreground font-semibold text-sm flex items-center justify-center gap-2 hover:opacity-90 transition-opacity"
-          >
-            <Send className="w-4 h-4" />
-            Start Chatting
-          </Link>
+          {character.botUsername ? (
+            <button
+              onClick={handleStartChat}
+              className="flex-1 py-3 rounded-xl bg-primary text-primary-foreground font-semibold text-sm flex items-center justify-center gap-2 hover:opacity-90 transition-opacity"
+            >
+              <Send className="w-4 h-4" />
+              Start Chatting
+            </button>
+          ) : (
+            <div className="flex-1 py-3 rounded-xl bg-muted text-muted-foreground font-semibold text-sm flex items-center justify-center gap-2">
+              <Zap className="w-4 h-4" />
+              Bot Not Connected
+            </div>
+          )}
         </div>
       </div>
     </div>

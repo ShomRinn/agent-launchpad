@@ -146,23 +146,24 @@ export function TelegramProvider({
         updateTheme();
 
         // Mount SDK components — wrap each in try-catch to handle
-        // React strict mode double-invoking effects (concurrent mount calls)
-        const safeMountAndBind = (
-          component: { isMounted: () => boolean; mount: () => void },
+        // React strict mode double-invoking effects (concurrent mount calls).
+        // mount() can be async, so we await + catch both sync and async errors.
+        const safeMountAndBind = async (
+          component: { isMounted: () => boolean; mount: () => void | Promise<void> },
           bindCssVars?: () => (() => void),
-        ): (() => void) | undefined => {
+        ): Promise<(() => void) | undefined> => {
           try {
-            if (!component.isMounted()) component.mount();
-          } catch { /* already mounting */ }
+            if (!component.isMounted()) await component.mount();
+          } catch { /* already mounting / mounted — safe to ignore */ }
           try {
             return bindCssVars?.();
           } catch { return undefined; }
         };
 
-        const unsubscribeTheme = safeMountAndBind(themeParams, () => themeParams.bindCssVars());
-        safeMountAndBind(viewport, () => viewport.bindCssVars());
+        const unsubscribeTheme = await safeMountAndBind(themeParams, () => themeParams.bindCssVars());
+        await safeMountAndBind(viewport, () => viewport.bindCssVars());
         updateViewport();
-        safeMountAndBind(miniApp);
+        await safeMountAndBind(miniApp);
         miniApp.ready();
         setIsReady(true);
 

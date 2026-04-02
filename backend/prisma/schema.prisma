@@ -143,6 +143,7 @@ model Character {
   tagline         String          @db.VarChar(150)
   description     String?         @db.Text
   avatarUrl       String?         @map("avatar_url")
+  thumbnailUrl    String?         @map("thumbnail_url")
   gradientIndex   Int             @default(0) @map("gradient_index")
 
   // Creator

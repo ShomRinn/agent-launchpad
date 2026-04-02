@@ -13,6 +13,7 @@ export interface ApiResponse<T = unknown> {
     limit?: number;
     total?: number;
     hasMore?: boolean;
+    nextCursor?: string | null;
   };
 }
 
@@ -27,15 +28,19 @@ export function sendSuccess<T>(res: Response, data: T, statusCode = 200): void {
 export function sendPaginated<T>(
   res: Response,
   data: T[],
-  meta: { page: number; limit: number; total: number },
+  meta: { page?: number; limit: number; total: number; nextCursor?: string | null },
   statusCode = 200
 ): void {
+  const hasMore = meta.page
+    ? meta.page * meta.limit < meta.total
+    : meta.nextCursor != null;
+
   const response: ApiResponse<T[]> = {
     success: true,
     data,
     meta: {
       ...meta,
-      hasMore: meta.page * meta.limit < meta.total,
+      hasMore,
     },
   };
   res.status(statusCode).json(response);

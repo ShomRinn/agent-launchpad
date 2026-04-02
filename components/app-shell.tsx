@@ -27,6 +27,11 @@ export const genreColors: Record<string, string> = {
   Comedy: "bg-yellow-500/20 text-yellow-400",
   Horror: "bg-red-500/20 text-red-400",
   "Sci-Fi": "bg-blue-500/20 text-blue-400",
+  Drama: "bg-indigo-500/20 text-indigo-400",
+  Adventure: "bg-orange-500/20 text-orange-400",
+  Mystery: "bg-slate-500/20 text-slate-400",
+  Educational: "bg-teal-500/20 text-teal-400",
+  Other: "bg-gray-500/20 text-gray-400",
   Historical: "bg-orange-500/20 text-orange-400",
   "18+": "bg-rose-900/30 text-rose-300 border border-rose-500/30",
 }
@@ -41,6 +46,11 @@ export const genreEmojis: Record<string, string> = {
   Comedy: "😄",
   Horror: "👻",
   "Sci-Fi": "🚀",
+  Drama: "🎬",
+  Adventure: "⚔️",
+  Mystery: "🔍",
+  Educational: "📚",
+  Other: "💬",
   Historical: "📜",
   "18+": "🔞",
 }
