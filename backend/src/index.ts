@@ -4,6 +4,7 @@ import { logger } from './utils/logger.js';
 import { connectDatabase, disconnectDatabase } from './utils/db.js';
 import { connectRedis, disconnectRedis } from './utils/redis.js';
 import { pubsub } from './services/cache/pubsub.service.js';
+import { botRunner } from './services/bot-runner.service.js';
 
 const app = createApp();
 
@@ -18,6 +19,10 @@ async function startServer(): Promise<void> {
     // Initialize Pub/Sub service
     await pubsub.initialize();
     logger.info('✅ Pub/Sub service initialized');
+
+    // Start bot runner (loads active bots, begins health monitoring)
+    await botRunner.start();
+    logger.info('✅ Bot runner started');
 
     // Start HTTP server
     const server = app.listen(env.PORT, env.HOST, () => {
@@ -34,6 +39,7 @@ async function startServer(): Promise<void> {
         logger.info('HTTP server closed');
 
         try {
+          await botRunner.shutdown();
           await pubsub.shutdown();
           await disconnectDatabase();
           await disconnectRedis();

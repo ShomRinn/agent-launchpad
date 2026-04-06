@@ -24,13 +24,27 @@ const envSchema = z.object({
   JWT_SECRET: z.string().min(32),
   JWT_EXPIRES_IN: z.string().default('7d'),
 
-  // LLM - OpenAI
+  // LLM - OpenRouter (primary provider for character AI)
+  OPENROUTER_API_KEY: z.string().optional(),
+  OPENROUTER_MODEL: z.string().default('mistralai/mistral-7b-instruct'),
+  OPENROUTER_BASE_URL: z.string().default('https://openrouter.ai/api/v1'),
+
+  // LLM - Custom OpenAI-compatible endpoint (fallback: Ollama, vLLM, etc.)
+  CUSTOM_LLM_BASE_URL: z.string().optional(),
+  CUSTOM_LLM_API_KEY: z.string().optional(),
+  CUSTOM_LLM_MODEL: z.string().optional(),
+
+  // LLM - OpenAI (legacy / optional fallback)
   OPENAI_API_KEY: z.string().optional(),
   OPENAI_MODEL: z.string().default('gpt-4o-mini'),
 
-  // LLM - Anthropic
+  // LLM - Anthropic (legacy / optional fallback)
   ANTHROPIC_API_KEY: z.string().optional(),
   ANTHROPIC_MODEL: z.string().default('claude-3-5-sonnet-20241022'),
+
+  // LLM general
+  LLM_MAX_CONTEXT_MESSAGES: z.coerce.number().default(20),
+  LLM_MAX_OUTPUT_TOKENS: z.coerce.number().default(1024),
 
   // TTS
   ELEVENLABS_API_KEY: z.string().optional(),
@@ -52,6 +66,12 @@ const envSchema = z.object({
 
   // Logging
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
+
+  // Bot Token Encryption (optional, falls back to JWT_SECRET)
+  BOT_ENCRYPTION_KEY: z.string().optional(),
+
+  // Webhook base URL for bot registration (optional, falls back to TELEGRAM_MINI_APP_URL)
+  WEBHOOK_BASE_URL: z.string().optional(),
 
   // Fragment (Payouts)
   FRAGMENT_API_KEY: z.string().optional(),
