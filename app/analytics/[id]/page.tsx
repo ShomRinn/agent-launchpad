@@ -9,10 +9,16 @@ import {
   Star,
   Eye,
   TrendingUp,
+  TrendingDown,
   BarChart3,
   Loader2,
   Edit3,
   AlertCircle,
+  Heart,
+  CreditCard,
+  UserPlus,
+  Clock,
+  Activity,
 } from "lucide-react"
 import {
   Area,
@@ -31,6 +37,8 @@ import { useBackButton } from "@/lib/telegram/hooks"
 // HELPERS
 // ============================================================================
 
+import type { ActivityItem } from "@/hooks/use-analytics"
+
 type TimeRange = "24h" | "7d" | "30d" | "all"
 
 function formatNum(n: number): string {
@@ -39,12 +47,15 @@ function formatNum(n: number): string {
   return String(n)
 }
 
-function pctChange(days: { messageCount: number }[]): number {
-  if (days.length < 2) return 0
-  const mid = Math.floor(days.length / 2)
-  const first = days.slice(0, mid).reduce((s, d) => s + d.messageCount, 0) || 1
-  const second = days.slice(mid).reduce((s, d) => s + d.messageCount, 0)
-  return Math.round(((second - first) / first) * 100)
+function timeAgo(timestamp: string): string {
+  const diff = Date.now() - new Date(timestamp).getTime()
+  const mins = Math.floor(diff / 60000)
+  if (mins < 1) return "just now"
+  if (mins < 60) return `${mins}m ago`
+  const hours = Math.floor(mins / 60)
+  if (hours < 24) return `${hours}h ago`
+  const days = Math.floor(hours / 24)
+  return `${days}d ago`
 }
 
 // ============================================================================
@@ -58,7 +69,7 @@ export default function CharacterAnalyticsPage() {
 
   useBackButton(() => router.push("/my-characters"))
 
-  const { analytics, realtime, ratingTrend, topUsers, isLoading } =
+  const { analytics, realtime, ratingTrend, topUsers, growth, recentActivity, isLoading } =
     useCharacterAnalytics(id, range)
 
   const chartData = useMemo(() => {
@@ -102,7 +113,7 @@ export default function CharacterAnalyticsPage() {
   }
 
   const totals = analytics.totals
-  const msgChange = pctChange(analytics.days)
+  const g = growth?.growth
 
   return (
     <div className="min-h-screen bg-background pb-8">
@@ -110,13 +121,19 @@ export default function CharacterAnalyticsPage() {
       <div className="sticky top-0 z-40 bg-background/95 backdrop-blur-sm border-b border-border px-4 py-3">
         <div className="flex items-center justify-between">
           <h1 className="text-lg font-bold font-heading truncate">{analytics.characterName}</h1>
-          <Link
-            href={`/create?edit=${id}`}
-            className="flex items-center gap-1 px-2.5 py-1 text-xs text-primary hover:bg-primary/10 rounded-lg transition-colors"
-          >
-            <Edit3 className="w-3.5 h-3.5" />
-            Edit
-          </Link>
+          <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1 text-[10px] text-muted-foreground">
+              <Activity className="w-3 h-3 text-success" />
+              Auto-refresh
+            </div>
+            <Link
+              href={`/create?edit=${id}`}
+              className="flex items-center gap-1 px-2.5 py-1 text-xs text-primary hover:bg-primary/10 rounded-lg transition-colors"
+            >
+              <Edit3 className="w-3.5 h-3.5" />
+              Edit
+            </Link>
+          </div>
         </div>
       </div>
 
@@ -169,22 +186,24 @@ export default function CharacterAnalyticsPage() {
             icon={<MessageSquare className="w-4 h-4" />}
             label="Messages"
             value={formatNum(totals.messages)}
-            change={msgChange}
+            change={g?.messages}
           />
           <MetricCard
             icon={<Users className="w-4 h-4" />}
             label="Unique Users"
             value={formatNum(totals.uniqueUsers)}
+            change={g?.uniqueUsers}
           />
           <MetricCard
             icon={<Star className="w-4 h-4" />}
             label="Revenue"
             value={`${formatNum(totals.revenue)} Stars`}
+            change={g?.revenue}
           />
           <MetricCard
-            icon={<Eye className="w-4 h-4" />}
-            label="New Users"
-            value={formatNum(totals.newUsers)}
+            icon={<Heart className="w-4 h-4" />}
+            label="Favorites"
+            value={formatNum(totals.favorites)}
           />
         </div>
 
@@ -396,6 +415,18 @@ export default function CharacterAnalyticsPage() {
           </div>
         </div>
 
+        {/* Recent Activity */}
+        {recentActivity.length > 0 && (
+          <div className="bg-card rounded-xl p-4 border border-border">
+            <h3 className="text-xs font-medium text-muted-foreground mb-3">Recent Activity</h3>
+            <div className="space-y-2.5">
+              {recentActivity.slice(0, 10).map((item, i) => (
+                <ActivityRow key={`${item.type}-${item.timestamp}-${i}`} item={item} />
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* Quick Links */}
         <div className="flex gap-2">
           <Link
@@ -450,7 +481,11 @@ function MetricCard({
               change > 0 ? "text-success" : "text-destructive"
             }`}
           >
-            <TrendingUp className="w-3 h-3" />
+            {change > 0 ? (
+              <TrendingUp className="w-3 h-3" />
+            ) : (
+              <TrendingDown className="w-3 h-3" />
+            )}
             {change > 0 ? "+" : ""}
             {change}%
           </div>
@@ -458,6 +493,58 @@ function MetricCard({
       </div>
       <div className="text-lg font-semibold">{value}</div>
       <div className="text-[10px] text-muted-foreground">{label}</div>
+    </div>
+  )
+}
+
+const activityConfig: Record<
+  string,
+  { icon: React.ReactNode; color: string; label: (d: Record<string, unknown>) => string }
+> = {
+  review: {
+    icon: <Star className="w-3.5 h-3.5" />,
+    color: "text-warning",
+    label: (d) => `Left a ${d.rating}-star review`,
+  },
+  payment: {
+    icon: <CreditCard className="w-3.5 h-3.5" />,
+    color: "text-primary",
+    label: (d) => `Purchased ${d.energy ?? d.stars} ${d.energy ? "energy" : "stars"}`,
+  },
+  new_user: {
+    icon: <UserPlus className="w-3.5 h-3.5" />,
+    color: "text-success",
+    label: () => "Started chatting",
+  },
+  favorite: {
+    icon: <Heart className="w-3.5 h-3.5" />,
+    color: "text-destructive",
+    label: () => "Added to favorites",
+  },
+}
+
+function ActivityRow({ item }: { item: ActivityItem }) {
+  const config = activityConfig[item.type] ?? activityConfig.new_user
+  return (
+    <div className="flex items-center gap-3">
+      <div className={`${config.color} shrink-0`}>{config.icon}</div>
+      <div className="flex-1 min-w-0">
+        <div className="text-xs truncate">
+          <span className="font-medium">
+            {item.username ? `@${item.username}` : "User"}
+          </span>{" "}
+          <span className="text-muted-foreground">{config.label(item.details)}</span>
+        </div>
+        {item.type === "review" && typeof item.details.text === "string" && (
+          <p className="text-[10px] text-muted-foreground truncate mt-0.5">
+            &ldquo;{item.details.text}&rdquo;
+          </p>
+        )}
+      </div>
+      <div className="flex items-center gap-1 text-[10px] text-muted-foreground shrink-0">
+        <Clock className="w-3 h-3" />
+        {timeAgo(item.timestamp)}
+      </div>
     </div>
   )
 }

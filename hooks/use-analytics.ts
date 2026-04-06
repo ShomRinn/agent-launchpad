@@ -55,11 +55,27 @@ export interface TopUser {
   messageCount: number;
 }
 
+export interface GrowthComparison {
+  current: { messages: number; uniqueUsers: number; revenue: number; avgSessionMins: number };
+  previous: { messages: number; uniqueUsers: number; revenue: number; avgSessionMins: number };
+  growth: { messages: number; uniqueUsers: number; revenue: number; avgSessionMins: number };
+}
+
+export interface ActivityItem {
+  type: 'review' | 'payment' | 'new_user' | 'favorite';
+  timestamp: string;
+  userId: string;
+  username: string | null;
+  details: Record<string, unknown>;
+}
+
 export interface CharacterAnalyticsResponse {
   analytics: CharacterAnalytics;
   realtime: RealtimeStats;
   ratingTrend: RatingTrend;
   topUsers: TopUser[];
+  growth: GrowthComparison;
+  recentActivity: ActivityItem[];
 }
 
 export interface TopCharacter {
@@ -117,6 +133,8 @@ export function useCharacterAnalytics(characterId: string | null, range: string 
     realtime: data?.realtime ?? null,
     ratingTrend: data?.ratingTrend ?? null,
     topUsers: data?.topUsers ?? [],
+    growth: data?.growth ?? null,
+    recentActivity: data?.recentActivity ?? [],
     error,
     isLoading,
     mutate,
