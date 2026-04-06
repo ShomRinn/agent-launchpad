@@ -11,6 +11,8 @@ import { botCache } from './cache/bot.cache.js';
 import { pubsub } from './cache/pubsub.service.js';
 import { env } from '../config/index.js';
 import { createChildLogger } from '../utils/logger.js';
+import { analyticsService } from './analytics.service.js';
+import { sendMessage } from '../utils/telegram-bot.js';
 import type { BotStatus } from '@prisma/client';
 
 const logger = createChildLogger('bot-runner');
@@ -344,6 +346,7 @@ class BotRunnerService {
         'ERROR',
         `Max restart attempts (${this.config.maxConsecutiveFailures}) exhausted`,
       );
+      this.alertCreatorBotDown(characterId).catch(() => {});
       return;
     }
 
@@ -644,6 +647,96 @@ class BotRunnerService {
 
   private getNodeId(): string {
     return `node-${process.pid}`;
+  }
+
+  // ==========================================================================
+  // FLEET STATUS
+  // ==========================================================================
+
+  /**
+   * Get detailed status for all managed bots.
+   */
+  async getFleetStatus(): Promise<Array<{
+    characterId: string;
+    botUsername: string;
+    status: BotStatus;
+    uptimeSeconds: number;
+    consecutiveFailures: number;
+    avgResponseMs: number;
+    messagesPerMin: number;
+    errorsToday: number;
+    lastError: string | null;
+  }>> {
+    const results = [];
+
+    for (const [characterId, bot] of this.bots) {
+      const cached = await botCache.getBotInstance(characterId);
+      const errorsToday = await this.getErrorCount(characterId);
+
+      results.push({
+        characterId,
+        botUsername: bot.botUsername,
+        status: bot.status,
+        uptimeSeconds: bot.startedAt ? Math.floor((Date.now() - bot.startedAt) / 1000) : 0,
+        consecutiveFailures: bot.consecutiveFailures,
+        avgResponseMs: cached?.avgResponseMs ?? 0,
+        messagesPerMin: cached?.messagesPerMin ?? 0,
+        errorsToday,
+        lastError: cached?.lastError ?? null,
+      });
+    }
+
+    return results;
+  }
+
+  /**
+   * Get today's error count for a bot from Redis.
+   */
+  private async getErrorCount(characterId: string): Promise<number> {
+    try {
+      const { redis } = await import('../utils/redis.js');
+      const today = new Date().toISOString().slice(0, 10);
+      const count = await redis.get(`analytics:errors:${characterId}:${today}`);
+      return Number(count ?? 0);
+    } catch {
+      return 0;
+    }
+  }
+
+  // ==========================================================================
+  // CREATOR ALERTS
+  // ==========================================================================
+
+  /**
+   * Send alert to creator when their bot hits max failures.
+   */
+  private async alertCreatorBotDown(characterId: string): Promise<void> {
+    try {
+      const character = await prisma.character.findUnique({
+        where: { id: characterId },
+        select: {
+          name: true,
+          botUsername: true,
+          creator: { select: { telegramId: true } },
+        },
+      });
+      if (!character) return;
+
+      const text =
+        `⚠️ Your bot @${character.botUsername ?? 'unknown'} (${character.name}) is down.\n\n` +
+        `It failed to restart after multiple attempts. ` +
+        `Please check the bot token in the Mini App settings.`;
+
+      // Send via main bot
+      if (env.TELEGRAM_BOT_TOKEN) {
+        await sendMessage(env.TELEGRAM_BOT_TOKEN, {
+          chat_id: character.creator.telegramId.toString(),
+          text,
+        }).catch((err) => logger.warn({ err, characterId }, 'Failed to send alert to creator'));
+      }
+    } catch (err) {
+      logger.warn({ err, characterId }, 'Error sending bot-down alert');
+    }
   }
 }
 
