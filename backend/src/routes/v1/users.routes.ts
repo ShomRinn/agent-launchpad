@@ -429,4 +429,88 @@ router.get('/me/energy-prices', async (_req: Request, res: Response) => {
   }
 });
 
+/**
+ * GET /api/v1/users/me/history
+ * Get interaction history (characters the user has chatted with).
+ */
+router.get('/me/history', async (req: Request, res: Response) => {
+  try {
+    const page = Math.max(1, Number(req.query.page ?? 1));
+    const limit = Math.min(50, Math.max(1, Number(req.query.limit ?? 20)));
+    const skip = (page - 1) * limit;
+
+    // Get distinct characters the user has interacted with, ordered by most recent
+    const interactions = await prisma.message.findMany({
+      where: { userId: req.user!.id, isFromUser: true },
+      select: { characterId: true, createdAt: true },
+      orderBy: { createdAt: 'desc' },
+      distinct: ['characterId'],
+      skip,
+      take: limit,
+    });
+
+    const characterIds = interactions.map((i) => i.characterId);
+    const characters = await prisma.character.findMany({
+      where: { id: { in: characterIds } },
+      select: {
+        id: true,
+        name: true,
+        tagline: true,
+        avatarUrl: true,
+        thumbnailUrl: true,
+        gradientIndex: true,
+        botUsername: true,
+      },
+    });
+
+    // Get message counts per character
+    const msgCounts = await prisma.message.groupBy({
+      by: ['characterId'],
+      where: { userId: req.user!.id, isFromUser: true, characterId: { in: characterIds } },
+      _count: true,
+    });
+    const countMap = new Map(msgCounts.map((m) => [m.characterId, m._count]));
+    const charMap = new Map(characters.map((c) => [c.id, c]));
+
+    const history = interactions.map((i) => {
+      const char = charMap.get(i.characterId);
+      return {
+        characterId: i.characterId,
+        characterName: char?.name ?? 'Unknown',
+        tagline: char?.tagline ?? '',
+        avatarUrl: char?.avatarUrl ?? null,
+        thumbnailUrl: char?.thumbnailUrl ?? null,
+        gradientIndex: char?.gradientIndex ?? 0,
+        botUsername: char?.botUsername ?? null,
+        messageCount: countMap.get(i.characterId) ?? 0,
+        lastInteraction: i.createdAt,
+      };
+    });
+
+    sendSuccess(res, { history });
+  } catch (error) {
+    logger.error({ error }, 'Failed to get interaction history');
+    sendError(res, ErrorCodes.INTERNAL_ERROR, 'Failed to get history', 500);
+  }
+});
+
+/**
+ * DELETE /api/v1/users/me
+ * Delete user account (GDPR compliance).
+ */
+router.delete('/me', async (req: Request, res: Response) => {
+  try {
+    const userId = req.user!.id;
+
+    // Delete all user data (cascading from Prisma schema)
+    await prisma.user.delete({ where: { id: userId } });
+
+    logger.info({ userId }, 'User account deleted');
+    sendSuccess(res, { deleted: true });
+  } catch (error) {
+    logger.error({ error }, 'Failed to delete account');
+    sendError(res, ErrorCodes.INTERNAL_ERROR, 'Failed to delete account', 500);
+  }
+});
+
 export default router;
