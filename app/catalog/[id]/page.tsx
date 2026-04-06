@@ -31,6 +31,8 @@ import {
   type ApiCharacterDetail,
 } from "@/hooks/use-characters"
 import { useEnergyBalance, usePurchase, usePaymentProducts, type EnergyProduct } from "@/hooks/use-payments"
+import { useCharacterReviews, useSubmitReview, useVoteReview } from "@/hooks/use-reviews"
+import { useAuth } from "@/lib/telegram/auth"
 
 // ============================================================================
 // CONSTANTS
@@ -217,6 +219,17 @@ export default function CharacterDetailPage({ params }: { params: Promise<{ id: 
   const { purchase, isPurchasing } = usePurchase()
   const [showAllReviews, setShowAllReviews] = useState(false)
   const [showEnergyPacks, setShowEnergyPacks] = useState(false)
+  const [showReviewForm, setShowReviewForm] = useState(false)
+  const [reviewRating, setReviewRating] = useState(5)
+  const [reviewText, setReviewText] = useState("")
+  const { user } = useAuth()
+  const {
+    reviews: apiReviews,
+    ratingDistribution,
+    pagination: reviewPagination,
+  } = useCharacterReviews(character?.id ?? null)
+  const { submitReview, isSubmitting: isSubmittingReview } = useSubmitReview(character?.id ?? "")
+  const { voteReview } = useVoteReview()
 
   const handleBuyEnergy = useCallback(async (productId: string) => {
     if (!character?.id) return
@@ -292,37 +305,12 @@ export default function CharacterDetailPage({ params }: { params: Promise<{ id: 
   const initials = getInitials(character.name)
   const isOnline = character.botStatus !== "OFFLINE"
 
-  // Placeholder reviews (review endpoints not yet implemented)
-  const reviews = [
-    { name: "StarGazer", rating: 5, text: "Amazing conversations! Really feels like talking to a friend.", time: "2h ago", helpful: 12 },
-    { name: "NightOwl", rating: 4, text: "Great personality, responses are quick and engaging.", time: "1d ago", helpful: 8 },
-    { name: "Dreamer", rating: 5, text: "Best character I've chatted with so far!", time: "3d ago", helpful: 24 },
-  ]
-
   const ratingBars = (() => {
-    // Generate approximate distribution from avgRating
-    const avg = character.avgRating
-    if (character.reviewCount === 0) return [
-      { stars: 5, percent: 0 },
-      { stars: 4, percent: 0 },
-      { stars: 3, percent: 0 },
-      { stars: 2, percent: 0 },
-      { stars: 1, percent: 0 },
-    ]
-    // Simple heuristic based on average
-    const fiveWeight = Math.max(0, (avg - 3) * 36)
-    const fourWeight = Math.max(0, 25 - Math.abs(avg - 4) * 10)
-    const threeWeight = Math.max(0, 15 - Math.abs(avg - 3) * 8)
-    const twoWeight = Math.max(0, 10 - avg * 2)
-    const oneWeight = Math.max(0, 5 - avg)
-    const total = fiveWeight + fourWeight + threeWeight + twoWeight + oneWeight || 1
-    return [
-      { stars: 5, percent: Math.round((fiveWeight / total) * 100) },
-      { stars: 4, percent: Math.round((fourWeight / total) * 100) },
-      { stars: 3, percent: Math.round((threeWeight / total) * 100) },
-      { stars: 2, percent: Math.round((twoWeight / total) * 100) },
-      { stars: 1, percent: Math.round((oneWeight / total) * 100) },
-    ]
+    const total = Object.values(ratingDistribution).reduce((s, c) => s + c, 0) || 1
+    return [5, 4, 3, 2, 1].map((stars) => ({
+      stars,
+      percent: Math.round(((ratingDistribution[stars] ?? 0) / total) * 100),
+    }))
   })()
 
   return (
@@ -548,21 +536,78 @@ export default function CharacterDetailPage({ params }: { params: Promise<{ id: 
             </div>
           </div>
 
-          {/* Review Cards (placeholder until review endpoints are implemented) */}
-          {character.reviewCount > 0 && (
+          {/* Review Cards */}
+          {apiReviews.length > 0 && (
             <div className="space-y-2">
-              {(showAllReviews ? reviews : reviews.slice(0, 2)).map((review) => (
+              {(showAllReviews ? apiReviews : apiReviews.slice(0, 2)).map((review) => (
                 <ReviewCard
-                  key={review.name}
-                  {...review}
-                  onVote={() => {}}
+                  key={review.id}
+                  name={review.user.username ?? review.user.firstName}
+                  rating={review.rating}
+                  text={review.text ?? ""}
+                  time={new Date(review.createdAt).toLocaleDateString()}
+                  helpful={review.helpfulCount}
+                  onVote={(type) => voteReview(review.id, type === "up")}
                 />
               ))}
             </div>
           )}
 
-          {character.reviewCount === 0 && (
+          {apiReviews.length === 0 && (
             <p className="text-xs text-muted-foreground text-center py-4">No reviews yet</p>
+          )}
+
+          {/* Submit Review */}
+          {user && (
+            <div className="mt-3">
+              {!showReviewForm ? (
+                <button
+                  onClick={() => setShowReviewForm(true)}
+                  className="w-full py-2 text-xs text-primary border border-primary/30 rounded-lg hover:bg-primary/10 transition-colors"
+                >
+                  Write a Review
+                </button>
+              ) : (
+                <div className="bg-card rounded-xl p-3 space-y-3">
+                  <div className="flex items-center gap-1 justify-center">
+                    {[1, 2, 3, 4, 5].map((s) => (
+                      <button key={s} onClick={() => setReviewRating(s)}>
+                        <Star className={`w-6 h-6 ${s <= reviewRating ? "fill-warning text-warning" : "text-muted"}`} />
+                      </button>
+                    ))}
+                  </div>
+                  <textarea
+                    value={reviewText}
+                    onChange={(e) => setReviewText(e.target.value)}
+                    placeholder="Share your experience..."
+                    rows={3}
+                    className="w-full px-3 py-2 bg-muted rounded-lg text-sm resize-none focus:outline-none focus:ring-1 focus:ring-primary"
+                  />
+                  <div className="flex gap-2">
+                    <button
+                      onClick={() => setShowReviewForm(false)}
+                      className="flex-1 py-2 text-xs text-muted-foreground bg-muted rounded-lg"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      onClick={async () => {
+                        const ok = await submitReview(reviewRating, reviewText || undefined)
+                        if (ok) {
+                          setShowReviewForm(false)
+                          setReviewText("")
+                          setReviewRating(5)
+                        }
+                      }}
+                      disabled={isSubmittingReview}
+                      className="flex-1 py-2 text-xs font-medium bg-primary text-primary-foreground rounded-lg disabled:opacity-50"
+                    >
+                      {isSubmittingReview ? "Submitting..." : "Submit"}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           )}
         </div>
 

@@ -30,7 +30,8 @@ router.use('/creators', creatorsRoutes);
 // Analytics routes (character analytics + top charts + platform stats)
 router.use('/', analyticsRoutes);
 
-// Review routes (to be implemented)
-// router.use('/reviews', reviewRoutes);
+// Review routes
+import reviewsRoutes from './reviews.routes.js';
+router.use('/', reviewsRoutes);
 
 export default router;
