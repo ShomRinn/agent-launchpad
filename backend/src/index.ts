@@ -5,6 +5,7 @@ import { connectDatabase, disconnectDatabase } from './utils/db.js';
 import { connectRedis, disconnectRedis } from './utils/redis.js';
 import { pubsub } from './services/cache/pubsub.service.js';
 import { botRunner } from './services/bot-runner.service.js';
+import { paymentService } from './services/payment.service.js';
 
 const app = createApp();
 
@@ -23,6 +24,10 @@ async function startServer(): Promise<void> {
     // Start bot runner (loads active bots, begins health monitoring)
     await botRunner.start();
     logger.info('✅ Bot runner started');
+
+    // Set up main bot webhook for payments
+    await paymentService.setupMainBotWebhook();
+    logger.info('✅ Payment webhook configured');
 
     // Start HTTP server
     const server = app.listen(env.PORT, env.HOST, () => {

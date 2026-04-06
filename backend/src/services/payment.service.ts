@@ -5,6 +5,8 @@ import {
   refundStarPayment,
   editUserStarSubscription,
   getMyStarBalance,
+  sendMessage,
+  setWebhook,
   TelegramBotApiError,
   type TgPreCheckoutQuery,
   type TgSuccessfulPayment,
@@ -13,7 +15,7 @@ import { energyService } from './energy.service.js';
 import { userService } from './user.service.js';
 import { env } from '../config/index.js';
 import { createChildLogger } from '../utils/logger.js';
-import type { TransactionType, TransactionStatus } from '@prisma/client';
+import crypto from 'crypto';
 
 const logger = createChildLogger('payment-service');
 
@@ -298,6 +300,12 @@ class PaymentService {
     const telegramUserId = query.from.id;
 
     try {
+      // Verify currency
+      if (query.currency !== 'XTR') {
+        await tgAnswerPreCheckout(env.TELEGRAM_BOT_TOKEN, query.id, false, 'Only Telegram Stars payments are supported.');
+        return;
+      }
+
       // Parse and validate the payload
       const parsed = this.parsePayload(payload);
 
@@ -324,6 +332,20 @@ class PaymentService {
         }
         await tgAnswerPreCheckout(env.TELEGRAM_BOT_TOKEN, query.id, false, 'Invoice expired. Please create a new one.');
         return;
+      }
+
+      // Check invoice expiry
+      const meta = transaction.metadata as Record<string, unknown> | null;
+      if (meta?.expiresAt) {
+        const expiresAt = new Date(meta.expiresAt as string);
+        if (expiresAt < new Date()) {
+          await prisma.starTransaction.update({
+            where: { id: transaction.id },
+            data: { status: 'FAILED' },
+          });
+          await tgAnswerPreCheckout(env.TELEGRAM_BOT_TOKEN, query.id, false, 'Invoice expired. Please create a new one.');
+          return;
+        }
       }
 
       // Verify amounts match
@@ -392,7 +414,7 @@ class PaymentService {
     const parsed = this.parsePayload(payload);
 
     if (parsed.type === 'energy') {
-      await this.processEnergyPayment(user.id, chargeId, payment, parsed);
+      await this.processEnergyPayment(user.id, telegramUserId, chargeId, payment, parsed);
     } else if (parsed.type === 'plus') {
       await this.processSubscriptionPayment(user.id, telegramUserId, chargeId, payment);
     } else {
@@ -552,6 +574,7 @@ class PaymentService {
 
   private async processEnergyPayment(
     userId: string,
+    telegramUserId: number,
     chargeId: string,
     payment: TgSuccessfulPayment,
     parsed: { type: string; data: Record<string, string> },
@@ -593,6 +616,23 @@ class PaymentService {
       product.energyAmount,
       chargeId,
     );
+
+    // Update character revenue stats
+    await prisma.character.update({
+      where: { id: characterId },
+      data: { totalRevenue: { increment: payment.total_amount } },
+    }).catch((err) => logger.error({ err, characterId }, 'Failed to update character revenue'));
+
+    // Send confirmation to user
+    const character = await prisma.character.findUnique({
+      where: { id: characterId },
+      select: { name: true },
+    });
+    await this.sendPaymentConfirmation(telegramUserId, 'energy', {
+      energy: product.energyAmount,
+      stars: payment.total_amount,
+      characterName: character?.name ?? 'your character',
+    });
 
     logger.info(
       { userId, characterId, productId, energy: product.energyAmount, stars: payment.total_amount },
@@ -653,6 +693,13 @@ class PaymentService {
       : payment.is_recurring
         ? 'Plus subscription renewed'
         : 'Plus subscription activated (one-time)';
+
+    // Send confirmation to user
+    await this.sendPaymentConfirmation(telegramUserId, 'plus', {
+      stars: payment.total_amount,
+      expiresAt: expiresAt.toISOString(),
+      isRenewal: !!payment.is_recurring && !payment.is_first_recurring,
+    });
 
     logger.info(
       { userId, telegramUserId, chargeId, expiresAt: expiresAt.toISOString() },
@@ -718,6 +765,92 @@ class PaymentService {
     }
 
     return { type, data };
+  }
+
+  // ========================================================================
+  // CONFIRMATION MESSAGES
+  // ========================================================================
+
+  /**
+   * Send a payment confirmation message to the user via the main bot.
+   */
+  private async sendPaymentConfirmation(
+    telegramUserId: number,
+    type: 'energy' | 'plus',
+    data: Record<string, unknown>,
+  ): Promise<void> {
+    try {
+      let text: string;
+
+      if (type === 'energy') {
+        text =
+          `✅ Payment received!\n\n` +
+          `⚡ ${data.energy} messages added for ${data.characterName}.\n` +
+          `💫 ${data.stars} Stars charged.\n\n` +
+          `Go chat now!`;
+      } else if (type === 'plus' && data.isRenewal) {
+        const expDate = new Date(data.expiresAt as string).toLocaleDateString('en-US', {
+          month: 'short', day: 'numeric', year: 'numeric',
+        });
+        text =
+          `✅ Plus renewed!\n\n` +
+          `⭐ Your Plus subscription has been renewed.\n` +
+          `📅 Active until ${expDate}.\n` +
+          `💫 ${data.stars} Stars charged.`;
+      } else {
+        const expDate = new Date(data.expiresAt as string).toLocaleDateString('en-US', {
+          month: 'short', day: 'numeric', year: 'numeric',
+        });
+        text =
+          `✅ Welcome to Plus!\n\n` +
+          `⭐ Your Plus subscription is now active.\n` +
+          `📅 Active until ${expDate}.\n` +
+          `💫 ${data.stars} Stars charged.\n\n` +
+          `You now get 50 daily messages, voice replies, and more!`;
+      }
+
+      await sendMessage(env.TELEGRAM_BOT_TOKEN, {
+        chat_id: telegramUserId,
+        text,
+      });
+    } catch (error) {
+      // Non-fatal — user might have blocked the bot
+      logger.warn({ error, telegramUserId, type }, 'Failed to send payment confirmation');
+    }
+  }
+
+  // ========================================================================
+  // MAIN BOT WEBHOOK SETUP
+  // ========================================================================
+
+  /**
+   * Set up the main bot's webhook for receiving payment updates.
+   * Should be called once during server startup or deployment.
+   */
+  async setupMainBotWebhook(): Promise<void> {
+    const baseUrl = env.WEBHOOK_BASE_URL || env.TELEGRAM_MINI_APP_URL;
+    if (!baseUrl) {
+      logger.warn('No WEBHOOK_BASE_URL or TELEGRAM_MINI_APP_URL set — skipping main bot webhook setup');
+      return;
+    }
+
+    const webhookUrl = `${baseUrl.replace(/\/$/, '')}/api/v1/payments/webhook`;
+    const secret = crypto
+      .createHmac('sha256', env.JWT_SECRET)
+      .update('main-bot-webhook')
+      .digest('hex')
+      .slice(0, 64);
+
+    try {
+      await setWebhook(env.TELEGRAM_BOT_TOKEN, {
+        url: webhookUrl,
+        secret_token: secret,
+        allowed_updates: ['message', 'pre_checkout_query'],
+      });
+      logger.info({ url: webhookUrl }, 'Main bot webhook set for payments');
+    } catch (error) {
+      logger.error({ error }, 'Failed to set main bot webhook');
+    }
   }
 }
 
