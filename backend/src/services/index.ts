@@ -13,3 +13,4 @@ export * from './message-handler.service.js';
 export * from './llm.service.js';
 export * from './tts.service.js';
 export * from './payment.service.js';
+export * from './revenue.service.js';

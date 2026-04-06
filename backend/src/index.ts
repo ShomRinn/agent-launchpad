@@ -8,6 +8,7 @@ import { botRunner } from './services/bot-runner.service.js';
 import { paymentService } from './services/payment.service.js';
 import { energyService } from './services/energy.service.js';
 import { userService } from './services/user.service.js';
+import { revenueService } from './services/revenue.service.js';
 
 const app = createApp();
 
@@ -38,9 +39,16 @@ async function startServer(): Promise<void> {
       paymentService.sendRenewalReminders().catch((err) => logger.error({ err }, 'Renewal reminder error'));
     }, 60 * 60 * 1000); // every hour
 
+    // Daily earnings aggregation (runs once at startup, then every 6 hours)
+    const earningsTimer = setInterval(
+      () => revenueService.aggregateYesterdaysEarnings().catch((err) => logger.error({ err }, 'Earnings aggregation error')),
+      6 * 60 * 60 * 1000,
+    );
+
     // Run once immediately on startup
     energyService.resetAllDailyEnergy().catch((err) => logger.error({ err }, 'Initial energy reset error'));
     userService.expirePlusSubscriptions().catch((err) => logger.error({ err }, 'Initial plus expiry error'));
+    revenueService.aggregateYesterdaysEarnings().catch((err) => logger.error({ err }, 'Initial earnings aggregation error'));
     logger.info('✅ Periodic task scheduler started');
 
     // Start HTTP server
@@ -59,6 +67,7 @@ async function startServer(): Promise<void> {
 
         try {
           clearInterval(periodicTaskTimer);
+          clearInterval(earningsTimer);
           await botRunner.shutdown();
           await pubsub.shutdown();
           await disconnectDatabase();

@@ -4,6 +4,7 @@ import usersRoutes from './users.routes.js';
 import charactersRoutes from './characters.routes.js';
 import botsRoutes from './bots.routes.js';
 import paymentsRoutes from './payments.routes.js';
+import creatorsRoutes from './creators.routes.js';
 
 const router: IRouter = Router();
 
@@ -21,6 +22,9 @@ router.use('/', botsRoutes);
 
 // Payment routes
 router.use('/payments', paymentsRoutes);
+
+// Creator earnings & withdrawals
+router.use('/creators', creatorsRoutes);
 
 // Review routes (to be implemented)
 // router.use('/reviews', reviewRoutes);

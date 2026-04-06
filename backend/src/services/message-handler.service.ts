@@ -57,6 +57,7 @@ interface ProcessedResult {
   inputTokens: number;
   outputTokens: number;
   responseTimeMs: number;
+  model: string;
 }
 
 // ============================================================================
@@ -911,6 +912,7 @@ class MessageHandlerService {
         inputTokens: 0,
         outputTokens: 0,
         responseTimeMs: Date.now() - startTime,
+        model: 'none',
       };
     }
 
@@ -935,6 +937,7 @@ class MessageHandlerService {
       inputTokens: llmResponse.inputTokens,
       outputTokens: llmResponse.outputTokens,
       responseTimeMs: llmResponse.latencyMs,
+      model: llmResponse.model,
     };
   }
 
@@ -1186,6 +1189,13 @@ class MessageHandlerService {
     result: ProcessedResult,
     responseTimeMs: number,
   ): Promise<void> {
+    // Calculate AI cost for bot responses
+    let aiCost: number | null = null;
+    if (!isFromUser && result.inputTokens && result.outputTokens && result.model) {
+      const cost = llmService.estimateCost(result.model, result.inputTokens, result.outputTokens);
+      aiCost = cost.totalCost;
+    }
+
     await prisma.message.create({
       data: {
         userId,
@@ -1195,7 +1205,7 @@ class MessageHandlerService {
         inputTokens: isFromUser ? null : result.inputTokens || null,
         outputTokens: isFromUser ? null : result.outputTokens || null,
         responseTimeMs: isFromUser ? null : responseTimeMs,
-        aiCost: null, // Calculated by LLM service
+        aiCost,
       },
     });
 

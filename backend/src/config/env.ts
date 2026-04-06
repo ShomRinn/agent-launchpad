@@ -82,6 +82,11 @@ const envSchema = z.object({
   COST_PER_TTS_CHARACTER: z.coerce.number().default(0.00003),
   COST_PER_IMAGE_GENERATION: z.coerce.number().default(0.04),
   INFRASTRUCTURE_COST_PER_MESSAGE: z.coerce.number().default(0.0001),
+
+  // Revenue
+  STARS_USD_RATE: z.coerce.number().default(0.02), // 1 Star ≈ $0.02
+  CREATOR_REVENUE_SHARE: z.coerce.number().default(0.50), // 50% to creator
+  MIN_WITHDRAWAL_STARS: z.coerce.number().default(100), // minimum payout
 });
 
 const parsed = envSchema.safeParse(process.env);
