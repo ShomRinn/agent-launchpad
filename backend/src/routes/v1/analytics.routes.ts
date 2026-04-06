@@ -41,18 +41,49 @@ router.get('/characters/:id/analytics', authenticateJwt, async (req: Request<{ i
       return;
     }
 
-    const [analytics, realtime, ratingTrend, topUsers, growth] = await Promise.all([
+    const [analytics, realtime, ratingTrend, topUsers, growth, recentActivity] = await Promise.all([
       analyticsService.getCharacterAnalytics(id, days),
       analyticsService.getRealtimeStats(id),
       analyticsService.getRatingTrend(id),
       analyticsService.getTopUsers(id, 10),
       analyticsService.getGrowthComparison(id, days),
+      analyticsService.getRecentActivity(id, 15),
     ]);
 
-    sendSuccess(res, { analytics, realtime, ratingTrend, topUsers, growth });
+    sendSuccess(res, { analytics, realtime, ratingTrend, topUsers, growth, recentActivity });
   } catch (error) {
     logger.error({ error }, 'Failed to get character analytics');
     sendError(res, ErrorCodes.INTERNAL_ERROR, 'Failed to get analytics', 500);
+  }
+});
+
+/**
+ * GET /api/v1/characters/:id/analytics/activity
+ * Get recent activity feed for a character.
+ */
+router.get('/characters/:id/analytics/activity', authenticateJwt, async (req: Request<{ id: string }>, res: Response) => {
+  try {
+    const { id } = req.params;
+    const limit = Math.min(Number(req.query.limit ?? 30), 50);
+
+    const character = await prisma.character.findUnique({
+      where: { id },
+      select: { creatorId: true },
+    });
+    if (!character) {
+      sendError(res, ErrorCodes.NOT_FOUND, 'Character not found', 404);
+      return;
+    }
+    if (character.creatorId !== req.user!.id) {
+      sendError(res, ErrorCodes.FORBIDDEN, 'Not your character', 403);
+      return;
+    }
+
+    const activity = await analyticsService.getRecentActivity(id, limit);
+    sendSuccess(res, { characterId: id, activity });
+  } catch (error) {
+    logger.error({ error }, 'Failed to get activity feed');
+    sendError(res, ErrorCodes.INTERNAL_ERROR, 'Failed to get activity feed', 500);
   }
 });
 

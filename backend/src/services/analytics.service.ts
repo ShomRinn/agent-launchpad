@@ -854,6 +854,132 @@ class AnalyticsService {
   }
 
   // ==========================================================================
+  // RECENT ACTIVITY FEED
+  // ==========================================================================
+
+  /**
+   * Get recent activity feed for a character.
+   * Merges reviews, payments, new users, and favorites into a timeline.
+   */
+  async getRecentActivity(
+    characterId: string,
+    limit: number = 20,
+  ): Promise<Array<{
+    type: 'review' | 'payment' | 'new_user' | 'favorite';
+    timestamp: string;
+    userId: string;
+    username: string | null;
+    details: Record<string, unknown>;
+  }>> {
+    // Fetch recent events in parallel
+    const [reviews, payments, newStarts, favorites] = await Promise.all([
+      prisma.review.findMany({
+        where: { characterId },
+        orderBy: { createdAt: 'desc' },
+        take: limit,
+        select: {
+          id: true,
+          userId: true,
+          rating: true,
+          text: true,
+          createdAt: true,
+          user: { select: { username: true } },
+        },
+      }),
+      prisma.starTransaction.findMany({
+        where: { characterId, status: 'COMPLETED' },
+        orderBy: { completedAt: 'desc' },
+        take: limit,
+        select: {
+          id: true,
+          userId: true,
+          type: true,
+          starsAmount: true,
+          energyAmount: true,
+          completedAt: true,
+          user: { select: { username: true } },
+        },
+      }),
+      // New users = first message (COMMAND type from /start)
+      prisma.message.findMany({
+        where: { characterId, type: 'COMMAND', isFromUser: true },
+        orderBy: { createdAt: 'desc' },
+        take: limit,
+        select: {
+          userId: true,
+          createdAt: true,
+          user: { select: { username: true } },
+        },
+      }),
+      prisma.favorite.findMany({
+        where: { characterId },
+        orderBy: { createdAt: 'desc' },
+        take: limit,
+        select: {
+          userId: true,
+          createdAt: true,
+          user: { select: { username: true } },
+        },
+      }),
+    ]);
+
+    // Merge into unified feed
+    type FeedItem = {
+      type: 'review' | 'payment' | 'new_user' | 'favorite';
+      timestamp: string;
+      userId: string;
+      username: string | null;
+      details: Record<string, unknown>;
+    };
+
+    const feed: FeedItem[] = [];
+
+    for (const r of reviews) {
+      feed.push({
+        type: 'review',
+        timestamp: r.createdAt.toISOString(),
+        userId: r.userId,
+        username: r.user.username,
+        details: { rating: r.rating, text: r.text ? r.text.slice(0, 100) : null },
+      });
+    }
+
+    for (const p of payments) {
+      feed.push({
+        type: 'payment',
+        timestamp: (p.completedAt ?? new Date()).toISOString(),
+        userId: p.userId,
+        username: p.user.username,
+        details: { transactionType: p.type, stars: p.starsAmount, energy: p.energyAmount },
+      });
+    }
+
+    for (const s of newStarts) {
+      feed.push({
+        type: 'new_user',
+        timestamp: s.createdAt.toISOString(),
+        userId: s.userId,
+        username: s.user.username,
+        details: {},
+      });
+    }
+
+    for (const f of favorites) {
+      feed.push({
+        type: 'favorite',
+        timestamp: f.createdAt.toISOString(),
+        userId: f.userId,
+        username: f.user.username,
+        details: {},
+      });
+    }
+
+    // Sort by timestamp descending, take limit
+    feed.sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+    return feed.slice(0, limit);
+  }
+
+  // ==========================================================================
   // HOURLY BREAKDOWN
   // ==========================================================================
 
