@@ -87,6 +87,9 @@ const envSchema = z.object({
   STARS_USD_RATE: z.coerce.number().default(0.02), // 1 Star ≈ $0.02
   CREATOR_REVENUE_SHARE: z.coerce.number().default(0.50), // 50% to creator
   MIN_WITHDRAWAL_STARS: z.coerce.number().default(100), // minimum payout
+
+  // Admin
+  ADMIN_TELEGRAM_IDS: z.string().default(''), // comma-separated Telegram IDs
 });
 
 const parsed = envSchema.safeParse(process.env);

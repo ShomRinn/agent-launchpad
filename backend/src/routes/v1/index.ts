@@ -34,4 +34,8 @@ router.use('/', analyticsRoutes);
 import reviewsRoutes from './reviews.routes.js';
 router.use('/', reviewsRoutes);
 
+// Admin routes
+import adminRoutes from './admin.routes.js';
+router.use('/admin', adminRoutes);
+
 export default router;

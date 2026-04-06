@@ -925,6 +925,66 @@ router.post('/:id/favorite', authenticateJwt, async (req: Request<{ id: string }
 });
 
 // ============================================================================
+// REPORT CHARACTER
+// ============================================================================
+
+/**
+ * POST /api/v1/characters/:id/report
+ * Report a character for abuse.
+ */
+router.post('/:id/report', authenticateJwt, async (req: Request<{ id: string }>, res: Response) => {
+  try {
+    const { id } = req.params;
+    const { category, description } = req.body ?? {};
+
+    const validCategories = ['scam', 'impersonation', 'illegal', 'spam', 'other'];
+    if (!category || !validCategories.includes(category)) {
+      sendError(res, ErrorCodes.VALIDATION_ERROR, 'Invalid report category', 400);
+      return;
+    }
+
+    const character = await prisma.character.findUnique({
+      where: { id },
+      select: { id: true, name: true, creatorId: true },
+    });
+    if (!character) {
+      sendError(res, ErrorCodes.NOT_FOUND, 'Character not found', 404);
+      return;
+    }
+
+    // Check for duplicate report from same user
+    const existing = await prisma.auditLog.findFirst({
+      where: {
+        userId: req.user!.id,
+        action: 'REPORT',
+        entityType: 'character',
+        entityId: id,
+      },
+    });
+    if (existing) {
+      sendError(res, ErrorCodes.VALIDATION_ERROR, 'You already reported this character', 400);
+      return;
+    }
+
+    await prisma.auditLog.create({
+      data: {
+        userId: req.user!.id,
+        action: 'REPORT',
+        entityType: 'character',
+        entityId: id,
+        newValue: { category, description, characterName: character.name },
+      },
+    });
+
+    logger.info({ characterId: id, category, userId: req.user!.id }, 'Character reported');
+    sendSuccess(res, { reported: true });
+  } catch (error) {
+    logger.error({ error }, 'Failed to report character');
+    sendError(res, ErrorCodes.INTERNAL_ERROR, 'Failed to submit report', 500);
+  }
+});
+
+// ============================================================================
 // AVATAR UPLOAD
 // ============================================================================
 
