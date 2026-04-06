@@ -41,7 +41,7 @@ export interface DailyDataPoint {
   revenue: number;
   aiCosts: number;
   infraCosts: number;
-  avgResponseMs: number;
+  avgSessionMins: number;
 }
 
 export interface PlatformStats {
@@ -599,7 +599,7 @@ class AnalyticsService {
       revenue: Number(r.revenue),
       aiCosts: Number(r.aiCosts),
       infraCosts: Number(r.infraCosts),
-      avgResponseMs: r.avgSessionMins, // re-using field for response time
+      avgSessionMins: r.avgSessionMins,
     }));
 
     const totals = {

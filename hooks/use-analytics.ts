@@ -15,7 +15,7 @@ export interface DailyDataPoint {
   revenue: number;
   aiCosts: number;
   infraCosts: number;
-  avgResponseMs: number;
+  avgSessionMins: number;
 }
 
 export interface AnalyticsTotals {
@@ -145,7 +145,7 @@ export function useTopCharacters(metric: string = 'messages', range: string = '7
   const { data, error, isLoading } = useSWR<{ characters: TopCharacter[] }>(
     `/analytics/top?metric=${metric}&range=${range}&limit=${limit}`,
     fetchApi,
-    { revalidateOnFocus: false, dedupingInterval: 60_000 },
+    { revalidateOnFocus: false, dedupingInterval: 60_000, refreshInterval: 120_000 },
   );
 
   return { characters: data?.characters ?? [], error, isLoading };
@@ -155,7 +155,7 @@ export function useCreatorPerformance(range: string = '30d') {
   const { data, error, isLoading } = useSWR<CreatorPerformance>(
     `/analytics/creator?range=${range}`,
     fetchApi,
-    { revalidateOnFocus: false, dedupingInterval: 30_000 },
+    { revalidateOnFocus: false, dedupingInterval: 30_000, refreshInterval: 120_000 },
   );
 
   return { performance: data ?? null, error, isLoading };
@@ -165,7 +165,7 @@ export function usePlatformStats() {
   const { data, error, isLoading } = useSWR<PlatformStats>(
     '/analytics/platform',
     fetchApi,
-    { revalidateOnFocus: false, dedupingInterval: 60_000 },
+    { revalidateOnFocus: false, dedupingInterval: 60_000, refreshInterval: 120_000 },
   );
 
   return { stats: data ?? null, error, isLoading };
