@@ -252,7 +252,10 @@ const CharacterCard = memo(function CharacterCard({ character }: { character: My
 
 const EarningsOverview = memo(function EarningsOverview() {
   return (
-    <div className="bg-gradient-to-br from-primary/20 to-secondary/20 rounded-xl p-4 border border-primary/30">
+    <Link
+      href="/earnings"
+      className="block bg-gradient-to-br from-primary/20 to-secondary/20 rounded-xl p-4 border border-primary/30 hover:border-primary/50 transition-colors"
+    >
       <div className="flex items-center justify-between mb-3">
         <div>
           <div className="text-xs text-muted-foreground">Total Earnings</div>
@@ -260,18 +263,15 @@ const EarningsOverview = memo(function EarningsOverview() {
             1,620 <Star className="w-5 h-5 text-primary" />
           </div>
         </div>
-        <Link 
-          href="/profile"
-          className="px-3 py-1.5 rounded-lg bg-primary text-primary-foreground text-xs font-medium hover:opacity-90 transition-opacity"
-        >
-          Withdraw
-        </Link>
+        <span className="px-3 py-1.5 rounded-lg bg-primary text-primary-foreground text-xs font-medium">
+          View Details
+        </span>
       </div>
       <div className="flex items-center gap-2 text-xs text-muted-foreground">
-        <Clock className="w-3 h-3" />
-        <span>Next pool distribution in 3 days</span>
+        <BarChart3 className="w-3 h-3" />
+        <span>Tap for full earnings dashboard</span>
       </div>
-    </div>
+    </Link>
   )
 })
 

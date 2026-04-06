@@ -1,0 +1,560 @@
+"use client"
+
+import { useState, memo, useCallback, useMemo } from "react"
+import Link from "next/link"
+import {
+  Star,
+  ArrowDownLeft,
+  ChevronRight,
+  TrendingUp,
+  Zap,
+  Users,
+  MessageSquare,
+  Clock,
+  Download,
+  Loader2,
+  AlertCircle,
+  Wallet,
+  PieChart,
+  BarChart3,
+} from "lucide-react"
+import { BottomNav } from "@/components/app-shell"
+import { useAuth } from "@/lib/telegram/auth"
+import { useBackButton } from "@/lib/telegram/hooks"
+import { useRouter } from "next/navigation"
+import {
+  useEarningsSummary,
+  useCharacterEarnings,
+  useEarningsHistory,
+  useWithdrawals,
+  useRequestWithdrawal,
+  type CharacterEarnings,
+  type EarningPeriod,
+  type Withdrawal,
+} from "@/hooks/use-earnings"
+
+// ============================================================================
+// SUMMARY CARDS
+// ============================================================================
+
+const SummaryCard = memo(function SummaryCard({
+  summary,
+  onWithdraw,
+  isRequesting,
+}: {
+  summary: {
+    totalEarned: number
+    unpaidBalance: number
+    pendingWithdrawal: number
+    totalWithdrawn: number
+    characterCount: number
+  }
+  onWithdraw: () => void
+  isRequesting: boolean
+}) {
+  return (
+    <div className="bg-gradient-to-br from-primary/20 to-secondary/20 rounded-2xl p-4 border border-primary/30">
+      <div className="flex items-center justify-between mb-4">
+        <div>
+          <div className="text-xs text-muted-foreground">Available to Withdraw</div>
+          <div className="text-3xl font-bold flex items-center gap-1.5">
+            {summary.unpaidBalance.toLocaleString()}
+            <Star className="w-6 h-6 text-primary" />
+          </div>
+        </div>
+        <button
+          onClick={onWithdraw}
+          disabled={isRequesting || summary.unpaidBalance <= 0}
+          className="px-4 py-2 rounded-xl bg-primary text-primary-foreground text-sm font-medium hover:opacity-90 transition-opacity disabled:opacity-50 flex items-center gap-2"
+        >
+          {isRequesting ? (
+            <Loader2 className="w-4 h-4 animate-spin" />
+          ) : (
+            <Wallet className="w-4 h-4" />
+          )}
+          Withdraw
+        </button>
+      </div>
+
+      <div className="grid grid-cols-3 gap-3">
+        <div className="bg-background/50 rounded-xl p-2.5 text-center">
+          <div className="text-sm font-bold">{summary.totalEarned.toLocaleString()}</div>
+          <div className="text-[10px] text-muted-foreground">Total Earned</div>
+        </div>
+        <div className="bg-background/50 rounded-xl p-2.5 text-center">
+          <div className="text-sm font-bold">{summary.totalWithdrawn.toLocaleString()}</div>
+          <div className="text-[10px] text-muted-foreground">Withdrawn</div>
+        </div>
+        <div className="bg-background/50 rounded-xl p-2.5 text-center">
+          <div className="text-sm font-bold">{summary.characterCount}</div>
+          <div className="text-[10px] text-muted-foreground">Characters</div>
+        </div>
+      </div>
+
+      {summary.pendingWithdrawal > 0 && (
+        <div className="flex items-center gap-2 mt-3 text-xs text-warning">
+          <Clock className="w-3 h-3" />
+          {summary.pendingWithdrawal} Stars withdrawal pending
+        </div>
+      )}
+    </div>
+  )
+})
+
+// ============================================================================
+// CHARACTER EARNINGS TABLE
+// ============================================================================
+
+const CharacterEarningsTable = memo(function CharacterEarningsTable({
+  earnings,
+}: {
+  earnings: CharacterEarnings[]
+}) {
+  const [showAll, setShowAll] = useState(false)
+  const visible = showAll ? earnings : earnings.slice(0, 5)
+
+  if (earnings.length === 0) {
+    return (
+      <div className="bg-card rounded-2xl p-6 border border-border text-center">
+        <PieChart className="w-8 h-8 text-muted-foreground mx-auto mb-2" />
+        <p className="text-sm text-muted-foreground">No earnings yet</p>
+        <p className="text-xs text-muted-foreground mt-1">Publish characters to start earning</p>
+      </div>
+    )
+  }
+
+  const maxShare = Math.max(...earnings.map((e) => e.creatorShare))
+
+  return (
+    <div className="bg-card rounded-2xl border border-border overflow-hidden">
+      <div className="p-3 border-b border-border flex items-center justify-between">
+        <h3 className="font-semibold text-sm">Per Character</h3>
+        <span className="text-[10px] text-muted-foreground">50% revenue share</span>
+      </div>
+
+      <div className="divide-y divide-border">
+        {visible.map((e) => {
+          const barWidth = maxShare > 0 ? (e.creatorShare / maxShare) * 100 : 0
+
+          return (
+            <div key={e.characterId} className="px-3 py-3">
+              <div className="flex items-center justify-between mb-1.5">
+                <span className="text-sm font-medium truncate max-w-[60%]">{e.characterName}</span>
+                <span className="text-sm font-bold flex items-center gap-1">
+                  {e.creatorShare.toLocaleString()}
+                  <Star className="w-3 h-3 text-primary" />
+                </span>
+              </div>
+
+              {/* Earnings bar */}
+              <div className="h-1.5 bg-muted rounded-full overflow-hidden mb-2">
+                <div
+                  className="h-full rounded-full bg-primary transition-all duration-500"
+                  style={{ width: `${barWidth}%` }}
+                />
+              </div>
+
+              {/* Stats row */}
+              <div className="flex items-center gap-3 text-[10px] text-muted-foreground">
+                <span className="flex items-center gap-0.5">
+                  <MessageSquare className="w-3 h-3" />
+                  {e.messageCount.toLocaleString()} msgs
+                </span>
+                <span className="flex items-center gap-0.5">
+                  <Users className="w-3 h-3" />
+                  {e.uniqueUsers} users
+                </span>
+                <span>Gross: {e.grossRevenue}</span>
+                <span>Costs: {e.aiCosts + e.infraCosts}</span>
+              </div>
+            </div>
+          )
+        })}
+      </div>
+
+      {earnings.length > 5 && (
+        <button
+          onClick={() => setShowAll(!showAll)}
+          className="w-full p-2 text-xs text-primary hover:bg-muted/50 transition-colors"
+        >
+          {showAll ? "Show less" : `Show all ${earnings.length} characters`}
+        </button>
+      )}
+    </div>
+  )
+})
+
+// ============================================================================
+// REVENUE TREND (simple bar chart from history data)
+// ============================================================================
+
+const RevenueTrend = memo(function RevenueTrend({
+  history,
+}: {
+  history: EarningPeriod[]
+}) {
+  // Aggregate by day
+  const dailyData = useMemo(() => {
+    const byDay = new Map<string, number>();
+    for (const entry of history) {
+      const day = entry.periodStart.slice(0, 10);
+      byDay.set(day, (byDay.get(day) ?? 0) + Number(entry.creatorShare));
+    }
+
+    // Last 14 days (or all if fewer)
+    const sorted = Array.from(byDay.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .slice(-14);
+
+    return sorted;
+  }, [history])
+
+  if (dailyData.length < 2) return null
+
+  const maxVal = Math.max(...dailyData.map(([, v]) => v), 1)
+  const total = dailyData.reduce((s, [, v]) => s + v, 0)
+
+  return (
+    <div className="bg-card rounded-2xl p-4 border border-border">
+      <div className="flex items-center justify-between mb-3">
+        <h3 className="font-semibold text-sm">Earnings Trend</h3>
+        <div className="flex items-center gap-1 text-xs text-success">
+          <TrendingUp className="w-3 h-3" />
+          {total.toLocaleString()} Stars
+        </div>
+      </div>
+
+      <div className="flex items-end gap-1 h-20">
+        {dailyData.map(([day, val]) => (
+          <div
+            key={day}
+            className="flex-1 bg-primary/30 rounded-t-sm hover:bg-primary/50 transition-colors"
+            style={{ height: `${Math.max(4, (val / maxVal) * 100)}%` }}
+            title={`${day}: ${val} Stars`}
+          />
+        ))}
+      </div>
+
+      <div className="flex justify-between mt-1.5 text-[9px] text-muted-foreground">
+        <span>{dailyData[0]?.[0]?.slice(5)}</span>
+        <span>{dailyData[dailyData.length - 1]?.[0]?.slice(5)}</span>
+      </div>
+    </div>
+  )
+})
+
+// ============================================================================
+// COST BREAKDOWN
+// ============================================================================
+
+const CostBreakdown = memo(function CostBreakdown({
+  earnings,
+}: {
+  earnings: CharacterEarnings[]
+}) {
+  const totals = useMemo(() => {
+    let gross = 0, ai = 0, infra = 0, creator = 0;
+    for (const e of earnings) {
+      gross += e.grossRevenue;
+      ai += e.aiCosts;
+      infra += e.infraCosts;
+      creator += e.creatorShare;
+    }
+    return { gross, ai, infra, creator, platform: gross - ai - infra - creator };
+  }, [earnings])
+
+  if (totals.gross === 0) return null
+
+  const segments = [
+    { label: "Your Share", value: totals.creator, color: "bg-primary" },
+    { label: "Platform", value: totals.platform, color: "bg-secondary" },
+    { label: "AI Costs", value: totals.ai, color: "bg-warning" },
+    { label: "Infrastructure", value: totals.infra, color: "bg-muted-foreground" },
+  ].filter((s) => s.value > 0)
+
+  return (
+    <div className="bg-card rounded-2xl p-4 border border-border">
+      <h3 className="font-semibold text-sm mb-3">Revenue Breakdown</h3>
+
+      {/* Stacked bar */}
+      <div className="h-4 rounded-full overflow-hidden flex mb-3">
+        {segments.map((seg) => (
+          <div
+            key={seg.label}
+            className={`${seg.color} transition-all`}
+            style={{ width: `${(seg.value / totals.gross) * 100}%` }}
+          />
+        ))}
+      </div>
+
+      {/* Legend */}
+      <div className="grid grid-cols-2 gap-2">
+        {segments.map((seg) => (
+          <div key={seg.label} className="flex items-center gap-2">
+            <div className={`w-2.5 h-2.5 rounded-sm ${seg.color}`} />
+            <div>
+              <div className="text-xs font-medium">{seg.value.toLocaleString()} Stars</div>
+              <div className="text-[10px] text-muted-foreground">{seg.label}</div>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+})
+
+// ============================================================================
+// WITHDRAWALS LIST
+// ============================================================================
+
+const WithdrawalsList = memo(function WithdrawalsList({
+  withdrawals,
+}: {
+  withdrawals: Withdrawal[]
+}) {
+  const [expanded, setExpanded] = useState(false)
+
+  if (withdrawals.length === 0) return null
+
+  const statusColor: Record<string, string> = {
+    COMPLETED: "text-success",
+    PENDING: "text-warning",
+    FAILED: "text-destructive",
+  }
+
+  return (
+    <div className="bg-card rounded-2xl border border-border overflow-hidden">
+      <button
+        onClick={() => setExpanded(!expanded)}
+        className="w-full flex items-center justify-between p-3 hover:bg-muted/50 transition-colors"
+      >
+        <div className="flex items-center gap-2">
+          <ArrowDownLeft className="w-4 h-4 text-muted-foreground" />
+          <span className="text-sm font-medium">Withdrawals</span>
+        </div>
+        <ChevronRight className={`w-4 h-4 text-muted-foreground transition-transform ${expanded ? "rotate-90" : ""}`} />
+      </button>
+
+      {expanded && (
+        <div className="px-3 pb-3 space-y-2">
+          {withdrawals.map((w) => (
+            <div key={w.id} className="flex items-center gap-3 py-2">
+              <div className="w-8 h-8 rounded-lg flex items-center justify-center bg-muted">
+                <Wallet className="w-4 h-4 text-muted-foreground" />
+              </div>
+              <div className="flex-1 min-w-0">
+                <div className="text-xs font-medium">{w.amount.toLocaleString()} Stars</div>
+                <div className="text-[10px] text-muted-foreground">
+                  {new Date(w.createdAt).toLocaleDateString("en-US", {
+                    month: "short", day: "numeric", year: "numeric",
+                  })}
+                </div>
+              </div>
+              <span className={`text-[10px] font-medium ${statusColor[w.status] ?? "text-muted-foreground"}`}>
+                {w.status.charAt(0) + w.status.slice(1).toLowerCase()}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+})
+
+// ============================================================================
+// EARNINGS HISTORY
+// ============================================================================
+
+const EarningsHistorySection = memo(function EarningsHistorySection({
+  history,
+}: {
+  history: EarningPeriod[]
+}) {
+  const [expanded, setExpanded] = useState(false)
+
+  if (history.length === 0) return null
+
+  return (
+    <div className="bg-card rounded-2xl border border-border overflow-hidden">
+      <button
+        onClick={() => setExpanded(!expanded)}
+        className="w-full flex items-center justify-between p-3 hover:bg-muted/50 transition-colors"
+      >
+        <div className="flex items-center gap-2">
+          <BarChart3 className="w-4 h-4 text-muted-foreground" />
+          <span className="text-sm font-medium">Daily Earnings Log</span>
+        </div>
+        <ChevronRight className={`w-4 h-4 text-muted-foreground transition-transform ${expanded ? "rotate-90" : ""}`} />
+      </button>
+
+      {expanded && (
+        <div className="px-3 pb-3 space-y-2 max-h-80 overflow-y-auto">
+          {history.map((e) => {
+            const date = new Date(e.periodStart).toLocaleDateString("en-US", {
+              month: "short", day: "numeric",
+            })
+            return (
+              <div key={e.id} className="flex items-center gap-3 py-2">
+                <div className="flex-1 min-w-0">
+                  <div className="text-xs font-medium truncate">{e.character.name}</div>
+                  <div className="text-[10px] text-muted-foreground">{date}</div>
+                </div>
+                <div className="text-right">
+                  <div className="text-xs font-medium flex items-center gap-1 justify-end">
+                    +{Number(e.creatorShare).toLocaleString()}
+                    <Star className="w-2.5 h-2.5 text-primary" />
+                  </div>
+                  <div className="text-[10px] text-muted-foreground">
+                    {e.messageCount} msgs
+                  </div>
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
+})
+
+// ============================================================================
+// EXPORT CSV
+// ============================================================================
+
+function useExportCSV(earnings: CharacterEarnings[]) {
+  return useCallback(() => {
+    if (earnings.length === 0) return
+
+    const header = "Character,Gross Revenue,AI Costs,Infra Costs,Net Revenue,Your Share,Messages,Users\n"
+    const rows = earnings
+      .map((e) =>
+        [e.characterName, e.grossRevenue, e.aiCosts, e.infraCosts, e.netRevenue, e.creatorShare, e.messageCount, e.uniqueUsers].join(","),
+      )
+      .join("\n")
+
+    const blob = new Blob([header + rows], { type: "text/csv" })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement("a")
+    a.href = url
+    a.download = `earnings-${new Date().toISOString().slice(0, 10)}.csv`
+    a.click()
+    URL.revokeObjectURL(url)
+  }, [earnings])
+}
+
+// ============================================================================
+// MAIN PAGE
+// ============================================================================
+
+export default function EarningsPage() {
+  const { user } = useAuth()
+  const router = useRouter()
+
+  useBackButton(() => router.push("/my-characters"))
+
+  const { summary, isLoading: summaryLoading } = useEarningsSummary()
+  const { earnings, isLoading: earningsLoading } = useCharacterEarnings()
+  const { history } = useEarningsHistory()
+  const { withdrawals } = useWithdrawals()
+  const { requestWithdrawal, isRequesting } = useRequestWithdrawal()
+  const exportCSV = useExportCSV(earnings)
+
+  const handleWithdraw = useCallback(async () => {
+    const success = await requestWithdrawal()
+    if (success) {
+      // SWR will revalidate automatically
+    }
+  }, [requestWithdrawal])
+
+  if (!user?.isCreator) {
+    return (
+      <div className="min-h-screen bg-background flex items-center justify-center">
+        <div className="text-center px-6">
+          <AlertCircle className="w-12 h-12 text-muted-foreground mx-auto mb-3" />
+          <p className="text-muted-foreground mb-3">Creator account required</p>
+          <Link href="/profile" className="text-primary text-sm hover:underline">
+            Go to Profile
+          </Link>
+        </div>
+      </div>
+    )
+  }
+
+  const isLoading = summaryLoading || earningsLoading
+
+  return (
+    <div className="min-h-screen bg-background pb-24">
+      {/* Header */}
+      <div className="sticky top-0 z-40 bg-background/95 backdrop-blur-sm border-b border-border px-4 py-3">
+        <div className="flex items-center justify-between">
+          <h1 className="text-xl font-bold font-heading">Earnings</h1>
+          {earnings.length > 0 && (
+            <button
+              onClick={exportCSV}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border text-xs font-medium hover:bg-muted transition-colors"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Export
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="p-4 space-y-4">
+        {/* Loading state */}
+        {isLoading && (
+          <div className="flex items-center justify-center py-12">
+            <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
+          </div>
+        )}
+
+        {/* Summary */}
+        {summary && !isLoading && (
+          <SummaryCard
+            summary={summary}
+            onWithdraw={handleWithdraw}
+            isRequesting={isRequesting}
+          />
+        )}
+
+        {/* Revenue Trend */}
+        {!isLoading && <RevenueTrend history={history} />}
+
+        {/* Cost Breakdown */}
+        {!isLoading && <CostBreakdown earnings={earnings} />}
+
+        {/* Per-Character Earnings */}
+        {!isLoading && <CharacterEarningsTable earnings={earnings} />}
+
+        {/* Daily Earnings Log */}
+        {!isLoading && <EarningsHistorySection history={history} />}
+
+        {/* Withdrawals */}
+        {!isLoading && <WithdrawalsList withdrawals={withdrawals} />}
+
+        {/* Info */}
+        {!isLoading && (
+          <div className="bg-card rounded-2xl p-4 border border-border">
+            <h3 className="font-semibold text-sm mb-2">How Earnings Work</h3>
+            <ul className="space-y-2 text-xs text-muted-foreground">
+              <li className="flex items-start gap-2">
+                <Star className="w-3 h-3 text-primary shrink-0 mt-0.5" />
+                Users purchase message packs with Telegram Stars
+              </li>
+              <li className="flex items-start gap-2">
+                <Zap className="w-3 h-3 text-primary shrink-0 mt-0.5" />
+                AI and infrastructure costs are deducted from gross revenue
+              </li>
+              <li className="flex items-start gap-2">
+                <Wallet className="w-3 h-3 text-primary shrink-0 mt-0.5" />
+                You receive 50% of net revenue, paid out via Fragment
+              </li>
+            </ul>
+          </div>
+        )}
+      </div>
+
+      <BottomNav active="characters" />
+    </div>
+  )
+}
