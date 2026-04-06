@@ -497,6 +497,205 @@ class AnalyticsService {
       activeUsersToday,
     };
   }
+
+  // ==========================================================================
+  // TOP CHARACTERS RANKING
+  // ==========================================================================
+
+  /**
+   * Get top characters by a metric over a time range.
+   */
+  async getTopCharacters(
+    metric: 'messages' | 'revenue' | 'users' | 'rating' = 'messages',
+    days: number = 7,
+    limit: number = 20,
+  ): Promise<Array<{ characterId: string; characterName: string; avatarUrl: string | null; value: number }>> {
+    const since = new Date();
+    since.setUTCDate(since.getUTCDate() - days);
+    since.setUTCHours(0, 0, 0, 0);
+
+    const orderField =
+      metric === 'messages' ? 'messageCount' :
+      metric === 'revenue' ? 'revenue' :
+      metric === 'users' ? 'uniqueUsers' : 'messageCount';
+
+    const grouped = await prisma.characterAnalyticsDaily.groupBy({
+      by: ['characterId'],
+      where: { date: { gte: since } },
+      _sum: { messageCount: true, revenue: true, uniqueUsers: true },
+      orderBy: { _sum: { [orderField]: 'desc' } as Record<string, 'desc'> },
+      take: limit,
+    });
+
+    if (grouped.length === 0) return [];
+
+    const characterIds = grouped.map((g) => g.characterId);
+    const characters = await prisma.character.findMany({
+      where: { id: { in: characterIds } },
+      select: { id: true, name: true, avatarUrl: true, avgRating: true },
+    });
+    const charMap = new Map(characters.map((c) => [c.id, c]));
+
+    return grouped.map((g) => {
+      const char = charMap.get(g.characterId);
+      let value: number;
+      if (metric === 'revenue') value = Number(g._sum.revenue ?? 0);
+      else if (metric === 'users') value = g._sum.uniqueUsers ?? 0;
+      else if (metric === 'rating') value = char?.avgRating ?? 0;
+      else value = g._sum.messageCount ?? 0;
+
+      return {
+        characterId: g.characterId,
+        characterName: char?.name ?? 'Unknown',
+        avatarUrl: char?.avatarUrl ?? null,
+        value,
+      };
+    });
+  }
+
+  // ==========================================================================
+  // CREATOR PERFORMANCE
+  // ==========================================================================
+
+  /**
+   * Get aggregated analytics across all of a creator's characters.
+   */
+  async getCreatorPerformance(
+    creatorId: string,
+    days: number = 30,
+  ): Promise<{
+    totalMessages: number;
+    totalUniqueUsers: number;
+    totalRevenue: number;
+    totalCosts: number;
+    characterBreakdown: Array<{ characterId: string; name: string; messages: number; revenue: number }>;
+  }> {
+    const since = new Date();
+    since.setUTCDate(since.getUTCDate() - days);
+    since.setUTCHours(0, 0, 0, 0);
+
+    // Get creator's character IDs
+    const chars = await prisma.character.findMany({
+      where: { creatorId },
+      select: { id: true, name: true },
+    });
+    if (chars.length === 0) {
+      return { totalMessages: 0, totalUniqueUsers: 0, totalRevenue: 0, totalCosts: 0, characterBreakdown: [] };
+    }
+
+    const characterIds = chars.map((c) => c.id);
+    const nameMap = new Map(chars.map((c) => [c.id, c.name]));
+
+    const grouped = await prisma.characterAnalyticsDaily.groupBy({
+      by: ['characterId'],
+      where: { characterId: { in: characterIds }, date: { gte: since } },
+      _sum: {
+        messageCount: true,
+        uniqueUsers: true,
+        revenue: true,
+        aiCosts: true,
+        infraCosts: true,
+      },
+    });
+
+    let totalMessages = 0;
+    let totalUniqueUsers = 0;
+    let totalRevenue = 0;
+    let totalCosts = 0;
+    const characterBreakdown = grouped.map((g) => {
+      const msgs = g._sum.messageCount ?? 0;
+      const rev = Number(g._sum.revenue ?? 0);
+      const costs = Number(g._sum.aiCosts ?? 0) + Number(g._sum.infraCosts ?? 0);
+      totalMessages += msgs;
+      totalUniqueUsers += (g._sum.uniqueUsers ?? 0);
+      totalRevenue += rev;
+      totalCosts += costs;
+      return {
+        characterId: g.characterId,
+        name: nameMap.get(g.characterId) ?? 'Unknown',
+        messages: msgs,
+        revenue: rev,
+      };
+    });
+
+    return { totalMessages, totalUniqueUsers, totalRevenue, totalCosts, characterBreakdown };
+  }
+
+  // ==========================================================================
+  // RATING TRENDS
+  // ==========================================================================
+
+  /**
+   * Get rating distribution and trend for a character.
+   */
+  async getRatingTrend(characterId: string): Promise<{
+    distribution: Record<number, number>;
+    recentAvg: number;
+    totalReviews: number;
+  }> {
+    // Rating distribution (1-5)
+    const reviews = await prisma.review.groupBy({
+      by: ['rating'],
+      where: { characterId, isHidden: false },
+      _count: true,
+    });
+
+    const distribution: Record<number, number> = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+    let totalReviews = 0;
+    for (const r of reviews) {
+      distribution[r.rating] = r._count;
+      totalReviews += r._count;
+    }
+
+    // Recent average (last 30 days)
+    const since = new Date();
+    since.setUTCDate(since.getUTCDate() - 30);
+    const recentAgg = await prisma.review.aggregate({
+      where: { characterId, isHidden: false, createdAt: { gte: since } },
+      _avg: { rating: true },
+    });
+
+    return {
+      distribution,
+      recentAvg: recentAgg._avg.rating ?? 0,
+      totalReviews,
+    };
+  }
+
+  // ==========================================================================
+  // TOP USERS FOR CHARACTER
+  // ==========================================================================
+
+  /**
+   * Get the most active users for a character.
+   */
+  async getTopUsers(
+    characterId: string,
+    limit: number = 10,
+  ): Promise<Array<{ userId: string; username: string | null; messageCount: number }>> {
+    const grouped = await prisma.message.groupBy({
+      by: ['userId'],
+      where: { characterId, isFromUser: true },
+      _count: true,
+      orderBy: { _count: { userId: 'desc' } },
+      take: limit,
+    });
+
+    if (grouped.length === 0) return [];
+
+    const userIds = grouped.map((g) => g.userId);
+    const users = await prisma.user.findMany({
+      where: { id: { in: userIds } },
+      select: { id: true, username: true },
+    });
+    const userMap = new Map(users.map((u) => [u.id, u.username]));
+
+    return grouped.map((g) => ({
+      userId: g.userId,
+      username: userMap.get(g.userId) ?? null,
+      messageCount: g._count,
+    }));
+  }
 }
 
 export const analyticsService = new AnalyticsService();
