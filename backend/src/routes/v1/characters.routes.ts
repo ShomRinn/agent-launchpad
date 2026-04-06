@@ -16,6 +16,7 @@ import {
   generateGradientAvatar,
 } from '../../services/image.service.js';
 import { uploadFile, generateKey } from '../../utils/storage.js';
+import { analyticsService } from '../../services/analytics.service.js';
 
 const logger = createChildLogger('characters-routes');
 const router: IRouter = Router();
@@ -544,6 +545,9 @@ router.get('/:id', optionalAuth, async (req: Request<{ id: string }>, res: Respo
       });
       isFavorited = !!favorite;
     }
+
+    // Track view (fire-and-forget)
+    analyticsService.trackCharacterView(id, req.user?.id).catch(() => {});
 
     sendSuccess(res, {
       character: {

@@ -21,6 +21,7 @@ import { botCache } from './cache/bot.cache.js';
 import { rateLimitCache, RateLimitConfigs } from './cache/ratelimit.cache.js';
 import { env } from '../config/index.js';
 import { createChildLogger } from '../utils/logger.js';
+import { analyticsService } from './analytics.service.js';
 import type { MessageType } from '@prisma/client';
 
 const logger = createChildLogger('message-handler');
@@ -107,6 +108,7 @@ class MessageHandlerService {
       logger.debug({ characterId, updateId: update.update_id }, 'Unhandled update type');
     } catch (error) {
       logger.error({ error, characterId, updateId: update.update_id }, 'Error handling update');
+      analyticsService.trackError(characterId).catch(() => {});
     }
   }
 
@@ -276,6 +278,11 @@ class MessageHandlerService {
     this.trackMessage(user.id, characterId, 'TEXT', false, result, responseTimeMs).catch(
       (err) => logger.error({ err }, 'Failed to track bot response'),
     );
+
+    // Real-time analytics counters
+    analyticsService.trackMessageEvent(characterId, user.id).catch(() => {});
+    if (messageType === 'VOICE') analyticsService.trackFeatureUsage('voice').catch(() => {});
+    if (messageType === 'PHOTO') analyticsService.trackFeatureUsage('photo').catch(() => {});
 
     // Update bot metrics in cache
     this.updateBotMetrics(characterId, responseTimeMs).catch(() => {});
