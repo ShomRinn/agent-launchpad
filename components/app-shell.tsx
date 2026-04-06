@@ -3,6 +3,7 @@
 import Link from "next/link"
 import { Compass, Layers, User, Zap } from "lucide-react"
 import { memo } from "react"
+import { useAuth } from "@/lib/telegram/auth"
 
 // ============================================================================
 // SHARED CONSTANTS
@@ -92,14 +93,20 @@ export const BottomNav = memo(function BottomNav({ active }: { active: NavKey })
 // ============================================================================
 // ENERGY PILL
 // ============================================================================
-export const EnergyPill = memo(function EnergyPill({ current = 32, max = 50 }: { current?: number; max?: number }) {
+export const EnergyPill = memo(function EnergyPill({ current, max }: { current?: number; max?: number }) {
+  const { user } = useAuth()
+  const isPlusUser = user?.isPlus ?? false
+  const dailyMax = max ?? (isPlusUser ? 50 : 10)
+  const dailyUsed = user?.dailyEnergyUsed ?? 0
+  const remaining = current ?? Math.max(0, dailyMax - dailyUsed)
+
   return (
-    <Link 
-      href="/profile" 
+    <Link
+      href="/profile"
       className="flex items-center gap-1.5 bg-card rounded-full pl-2 pr-3 py-1 border border-border hover:bg-muted transition-colors"
     >
       <Zap className="w-3.5 h-3.5 text-primary" />
-      <span className="text-xs font-medium">{current}/{max}</span>
+      <span className="text-xs font-medium">{remaining}/{dailyMax}</span>
     </Link>
   )
 })

@@ -81,6 +81,9 @@ export interface TelegramContext {
   hideMainButton: () => void;
   setMainButtonLoading: (loading: boolean) => void;
 
+  // Payments
+  openInvoice: (url: string) => Promise<'paid' | 'cancelled' | 'failed' | 'pending'>;
+
   // Haptic feedback
   haptic: {
     impactOccurred: (style: 'light' | 'medium' | 'heavy' | 'rigid' | 'soft') => void;

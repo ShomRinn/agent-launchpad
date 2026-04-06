@@ -30,6 +30,7 @@ import {
   type ApiCharacter,
   type ApiCharacterDetail,
 } from "@/hooks/use-characters"
+import { useEnergyBalance, usePurchase, usePaymentProducts, type EnergyProduct } from "@/hooks/use-payments"
 
 // ============================================================================
 // CONSTANTS
@@ -211,7 +212,19 @@ export default function CharacterDetailPage({ params }: { params: Promise<{ id: 
     character?.id ?? null,
     character?.genres ?? [],
   )
+  const { balance: energyBalance } = useEnergyBalance(character?.id ?? null)
+  const { products } = usePaymentProducts()
+  const { purchase, isPurchasing } = usePurchase()
   const [showAllReviews, setShowAllReviews] = useState(false)
+  const [showEnergyPacks, setShowEnergyPacks] = useState(false)
+
+  const handleBuyEnergy = useCallback(async (productId: string) => {
+    if (!character?.id) return
+    const result = await purchase(productId, character.id)
+    if (result === "paid") {
+      setShowEnergyPacks(false)
+    }
+  }, [purchase, character?.id])
 
   const handleShare = useCallback(async () => {
     if (navigator.share) {
@@ -566,13 +579,75 @@ export default function CharacterDetailPage({ params }: { params: Promise<{ id: 
         )}
       </div>
 
+      {/* Energy Pack Picker */}
+      {showEnergyPacks && products?.energy && (
+        <div className="fixed inset-0 z-[60] bg-black/50 flex items-end" onClick={() => setShowEnergyPacks(false)}>
+          <div className="w-full bg-card rounded-t-2xl p-4 pb-8 safe-area-bottom" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="font-semibold">Buy Messages for {character.name}</h3>
+              <button onClick={() => setShowEnergyPacks(false)} className="p-1 hover:bg-muted rounded-lg">
+                <AlertCircle className="w-4 h-4 text-muted-foreground" />
+              </button>
+            </div>
+
+            {energyBalance && (
+              <p className="text-xs text-muted-foreground mb-3">
+                Current balance: {energyBalance.totalAvailable} messages
+              </p>
+            )}
+
+            <div className="flex gap-2 mb-3">
+              {products.energy.map((pack) => (
+                <button
+                  key={pack.id}
+                  onClick={() => handleBuyEnergy(pack.id)}
+                  disabled={isPurchasing}
+                  className={`flex-1 p-3 rounded-xl border text-center transition-all disabled:opacity-50 ${
+                    pack.bonusPercent >= 25 ? "bg-primary/10 border-primary" : "bg-background border-border"
+                  }`}
+                >
+                  {pack.bonusPercent >= 25 && (
+                    <span className="text-[9px] bg-primary text-primary-foreground px-1.5 py-0.5 rounded font-medium">
+                      {pack.bonusPercent >= 50 ? "BEST" : "POPULAR"}
+                    </span>
+                  )}
+                  <div className="text-lg font-bold mt-1">{pack.energyAmount}</div>
+                  <div className="text-[10px] text-muted-foreground">messages</div>
+                  <div className="text-xs text-primary font-medium mt-1">{pack.starsPrice} Stars</div>
+                </button>
+              ))}
+            </div>
+
+            {isPurchasing && (
+              <div className="flex items-center justify-center gap-2 text-xs text-muted-foreground py-2">
+                <Loader2 className="w-3 h-3 animate-spin" />
+                Processing payment...
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Fixed Bottom CTA */}
       <div className="fixed bottom-0 left-0 right-0 z-50 bg-card/95 backdrop-blur-md border-t border-border p-4 safe-area-bottom">
         <div className="flex items-center gap-3">
           <div className="flex-1">
-            <div className="text-xs text-muted-foreground mb-0.5">Access</div>
+            <div className="text-xs text-muted-foreground mb-0.5">
+              {energyBalance ? "Energy" : "Access"}
+            </div>
             <div className="text-sm font-semibold flex items-center gap-1">
-              {character.accessLevel === "FREE" ? (
+              {energyBalance ? (
+                <>
+                  <Zap className="w-3.5 h-3.5 text-primary" />
+                  <span>{energyBalance.totalAvailable}</span>
+                  <button
+                    onClick={() => setShowEnergyPacks(true)}
+                    className="ml-1 text-xs text-primary hover:underline"
+                  >
+                    + Buy
+                  </button>
+                </>
+              ) : character.accessLevel === "FREE" ? (
                 <span className="text-success">Free</span>
               ) : (
                 <>

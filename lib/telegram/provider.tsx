@@ -47,6 +47,7 @@ const defaultContext: TelegramContext = {
   openLink: () => {},
   openTelegramLink: () => {},
   shareUrl: () => {},
+  openInvoice: async () => 'failed' as const,
   showBackButton: () => {},
   hideBackButton: () => {},
   onBackButtonClick: () => () => {},
@@ -338,6 +339,42 @@ export function TelegramProvider({
     }
   }, []);
 
+  // Payments
+  const openInvoice = useCallback(
+    async (url: string): Promise<'paid' | 'cancelled' | 'failed' | 'pending'> => {
+      try {
+        const WebApp = (
+          window as unknown as {
+            Telegram?: {
+              WebApp?: {
+                openInvoice: (
+                  url: string,
+                  callback: (status: string) => void,
+                ) => void;
+              };
+            };
+          }
+        ).Telegram?.WebApp;
+
+        if (WebApp?.openInvoice) {
+          return new Promise((resolve) => {
+            WebApp.openInvoice(url, (status) => {
+              resolve(status as 'paid' | 'cancelled' | 'failed' | 'pending');
+            });
+          });
+        }
+
+        // Fallback: open in browser (dev mode)
+        window.open(url, '_blank');
+        return 'cancelled';
+      } catch (error) {
+        console.error('[Telegram] Failed to open invoice:', error);
+        return 'failed';
+      }
+    },
+    [],
+  );
+
   // Back button
   const showBackButton = useCallback(() => {
     try {
@@ -456,6 +493,7 @@ export function TelegramProvider({
       openLink,
       openTelegramLink,
       shareUrl,
+      openInvoice,
       showBackButton,
       hideBackButton,
       onBackButtonClick,
@@ -483,6 +521,7 @@ export function TelegramProvider({
       openLink,
       openTelegramLink,
       shareUrl,
+      openInvoice,
       showBackButton,
       hideBackButton,
       onBackButtonClick,
