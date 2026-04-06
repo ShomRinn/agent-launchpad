@@ -61,6 +61,14 @@ function dateStr(d: Date): string {
   return d.toISOString().slice(0, 10); // YYYY-MM-DD
 }
 
+function hourStr(d: Date): string {
+  return `${dateStr(d)}:${String(d.getUTCHours()).padStart(2, '0')}`; // YYYY-MM-DD:HH
+}
+
+function monthStr(d: Date): string {
+  return d.toISOString().slice(0, 7); // YYYY-MM
+}
+
 const AnalyticsKeys = {
   views: (characterId: string, date: string) => `analytics:views:${characterId}:${date}`,
   viewsHLL: (characterId: string, date: string) => `analytics:viewers:${characterId}:${date}`,
@@ -74,6 +82,13 @@ const AnalyticsKeys = {
   botStarts: (characterId: string, date: string) => `analytics:starts:${characterId}:${date}`,
   sessionStart: (characterId: string, userId: string) => `analytics:session:${characterId}:${userId}`,
   sessionDurations: (characterId: string, date: string) => `analytics:sessiondur:${characterId}:${date}`,
+  // Hourly counters
+  hourlyMessages: (characterId: string, hour: string) => `analytics:hmsg:${characterId}:${hour}`,
+  hourlyActiveHLL: (characterId: string, hour: string) => `analytics:hactive:${characterId}:${hour}`,
+  // Cached aggregation results
+  cachedPlatformStats: () => 'analytics:cache:platform',
+  cachedTopCharacters: (metric: string, days: number) => `analytics:cache:top:${metric}:${days}`,
+  cachedCreatorPerf: (creatorId: string, days: number) => `analytics:cache:creator:${creatorId}:${days}`,
 };
 
 // ============================================================================
@@ -114,18 +129,28 @@ class AnalyticsService {
    * Track a message event (called from message handler).
    */
   async trackMessageEvent(characterId: string, userId: string): Promise<void> {
-    const today = dateStr(new Date());
+    const now = new Date();
+    const today = dateStr(now);
+    const hour = hourStr(now);
     const msgKey = AnalyticsKeys.messagesCounter(characterId, today);
     const activeKey = AnalyticsKeys.activeUsersHLL(characterId, today);
     const platformKey = AnalyticsKeys.platformActiveHLL(today);
+    const hourMsgKey = AnalyticsKeys.hourlyMessages(characterId, hour);
+    const hourActiveKey = AnalyticsKeys.hourlyActiveHLL(characterId, hour);
 
     const pipeline = redis.pipeline();
+    // Daily counters
     pipeline.incr(msgKey);
     pipeline.expire(msgKey, CacheTTL.VERY_LONG * 2);
     pipeline.pfadd(activeKey, userId);
     pipeline.expire(activeKey, CacheTTL.VERY_LONG * 2);
     pipeline.pfadd(platformKey, userId);
     pipeline.expire(platformKey, CacheTTL.VERY_LONG * 2);
+    // Hourly counters
+    pipeline.incr(hourMsgKey);
+    pipeline.expire(hourMsgKey, CacheTTL.VERY_LONG * 2);
+    pipeline.pfadd(hourActiveKey, userId);
+    pipeline.expire(hourActiveKey, CacheTTL.VERY_LONG * 2);
     await pipeline.exec();
 
     // Touch session for duration tracking
@@ -826,6 +851,290 @@ class AnalyticsService {
       username: userMap.get(g.userId) ?? null,
       messageCount: g._count,
     }));
+  }
+
+  // ==========================================================================
+  // HOURLY BREAKDOWN
+  // ==========================================================================
+
+  /**
+   * Get hourly message/user breakdown for a character on a given date.
+   * Returns 24 data points (one per hour).
+   */
+  async getHourlyBreakdown(
+    characterId: string,
+    date?: Date,
+  ): Promise<Array<{ hour: number; messages: number; activeUsers: number }>> {
+    const targetDate = date ?? new Date();
+    const day = dateStr(targetDate);
+    const results: Array<{ hour: number; messages: number; activeUsers: number }> = [];
+
+    // Batch all 24 hours in a single pipeline
+    const pipeline = redis.pipeline();
+    for (let h = 0; h < 24; h++) {
+      const hourKey = `${day}:${String(h).padStart(2, '0')}`;
+      pipeline.get(AnalyticsKeys.hourlyMessages(characterId, hourKey));
+      pipeline.pfcount(AnalyticsKeys.hourlyActiveHLL(characterId, hourKey));
+    }
+    const raw = await pipeline.exec();
+
+    for (let h = 0; h < 24; h++) {
+      const msgResult = raw?.[h * 2];
+      const activeResult = raw?.[h * 2 + 1];
+      results.push({
+        hour: h,
+        messages: Number(msgResult?.[1] ?? 0),
+        activeUsers: Number(activeResult?.[1] ?? 0),
+      });
+    }
+
+    return results;
+  }
+
+  // ==========================================================================
+  // MONTHLY AGGREGATION (rolls up daily records)
+  // ==========================================================================
+
+  /**
+   * Get monthly aggregated analytics for a character.
+   * Groups daily records into months.
+   */
+  async getMonthlyAggregation(
+    characterId: string,
+    months: number = 12,
+  ): Promise<Array<{
+    month: string;
+    messageCount: number;
+    uniqueUsers: number;
+    newUsers: number;
+    revenue: number;
+    aiCosts: number;
+    infraCosts: number;
+    avgSessionMins: number;
+    reviews: number;
+    favoritesAdded: number;
+  }>> {
+    const since = new Date();
+    since.setUTCMonth(since.getUTCMonth() - months);
+    since.setUTCDate(1);
+    since.setUTCHours(0, 0, 0, 0);
+
+    const records = await prisma.characterAnalyticsDaily.findMany({
+      where: { characterId, date: { gte: since } },
+      orderBy: { date: 'asc' },
+    });
+
+    // Group by month
+    const monthMap = new Map<string, typeof records>();
+    for (const r of records) {
+      const m = monthStr(r.date);
+      const existing = monthMap.get(m) ?? [];
+      existing.push(r);
+      monthMap.set(m, existing);
+    }
+
+    return Array.from(monthMap.entries()).map(([month, days]) => {
+      const sessionDays = days.filter((d) => d.avgSessionMins > 0);
+      return {
+        month,
+        messageCount: days.reduce((s, d) => s + d.messageCount, 0),
+        uniqueUsers: days.reduce((s, d) => s + d.uniqueUsers, 0),
+        newUsers: days.reduce((s, d) => s + d.newUsers, 0),
+        revenue: days.reduce((s, d) => s + Number(d.revenue), 0),
+        aiCosts: days.reduce((s, d) => s + Number(d.aiCosts), 0),
+        infraCosts: days.reduce((s, d) => s + Number(d.infraCosts), 0),
+        avgSessionMins: sessionDays.length > 0
+          ? Math.round(sessionDays.reduce((s, d) => s + d.avgSessionMins, 0) / sessionDays.length)
+          : 0,
+        reviews: days.reduce((s, d) => s + d.newReviews, 0),
+        favoritesAdded: days.reduce((s, d) => s + d.favoritesAdded, 0),
+      };
+    });
+  }
+
+  // ==========================================================================
+  // GROWTH / PERIOD-OVER-PERIOD COMPARISON
+  // ==========================================================================
+
+  /**
+   * Compare analytics for a character between two periods.
+   * Returns current period stats, previous period stats, and growth percentages.
+   */
+  async getGrowthComparison(
+    characterId: string,
+    days: number = 7,
+  ): Promise<{
+    current: { messages: number; uniqueUsers: number; revenue: number; avgSessionMins: number };
+    previous: { messages: number; uniqueUsers: number; revenue: number; avgSessionMins: number };
+    growth: { messages: number; uniqueUsers: number; revenue: number; avgSessionMins: number };
+  }> {
+    const now = new Date();
+    const currentStart = new Date(now);
+    currentStart.setUTCDate(currentStart.getUTCDate() - days);
+    currentStart.setUTCHours(0, 0, 0, 0);
+
+    const previousStart = new Date(currentStart);
+    previousStart.setUTCDate(previousStart.getUTCDate() - days);
+
+    const [currentRecords, previousRecords] = await Promise.all([
+      prisma.characterAnalyticsDaily.findMany({
+        where: { characterId, date: { gte: currentStart } },
+      }),
+      prisma.characterAnalyticsDaily.findMany({
+        where: { characterId, date: { gte: previousStart, lt: currentStart } },
+      }),
+    ]);
+
+    const sumPeriod = (records: typeof currentRecords) => {
+      const sessionDays = records.filter((r) => r.avgSessionMins > 0);
+      return {
+        messages: records.reduce((s, r) => s + r.messageCount, 0),
+        uniqueUsers: records.reduce((s, r) => s + r.uniqueUsers, 0),
+        revenue: records.reduce((s, r) => s + Number(r.revenue), 0),
+        avgSessionMins: sessionDays.length > 0
+          ? Math.round(sessionDays.reduce((s, r) => s + r.avgSessionMins, 0) / sessionDays.length)
+          : 0,
+      };
+    };
+
+    const current = sumPeriod(currentRecords);
+    const previous = sumPeriod(previousRecords);
+
+    const pctChange = (cur: number, prev: number): number => {
+      if (prev === 0) return cur > 0 ? 100 : 0;
+      return Math.round(((cur - prev) / prev) * 100);
+    };
+
+    return {
+      current,
+      previous,
+      growth: {
+        messages: pctChange(current.messages, previous.messages),
+        uniqueUsers: pctChange(current.uniqueUsers, previous.uniqueUsers),
+        revenue: pctChange(current.revenue, previous.revenue),
+        avgSessionMins: pctChange(current.avgSessionMins, previous.avgSessionMins),
+      },
+    };
+  }
+
+  /**
+   * Get platform-wide growth comparison.
+   */
+  async getPlatformGrowth(days: number = 7): Promise<{
+    current: { messages: number; users: number; revenue: number; newCharacters: number };
+    previous: { messages: number; users: number; revenue: number; newCharacters: number };
+    growth: { messages: number; users: number; revenue: number; newCharacters: number };
+  }> {
+    const now = new Date();
+    const currentStart = new Date(now);
+    currentStart.setUTCDate(currentStart.getUTCDate() - days);
+    currentStart.setUTCHours(0, 0, 0, 0);
+
+    const previousStart = new Date(currentStart);
+    previousStart.setUTCDate(previousStart.getUTCDate() - days);
+
+    const [curMsgs, prevMsgs, curUsers, prevUsers, curRevenue, prevRevenue, curChars, prevChars] =
+      await Promise.all([
+        prisma.message.count({ where: { createdAt: { gte: currentStart } } }),
+        prisma.message.count({ where: { createdAt: { gte: previousStart, lt: currentStart } } }),
+        prisma.user.count({ where: { createdAt: { gte: currentStart } } }),
+        prisma.user.count({ where: { createdAt: { gte: previousStart, lt: currentStart } } }),
+        prisma.starTransaction.aggregate({
+          where: { status: 'COMPLETED', completedAt: { gte: currentStart } },
+          _sum: { starsAmount: true },
+        }),
+        prisma.starTransaction.aggregate({
+          where: { status: 'COMPLETED', completedAt: { gte: previousStart, lt: currentStart } },
+          _sum: { starsAmount: true },
+        }),
+        prisma.character.count({ where: { createdAt: { gte: currentStart } } }),
+        prisma.character.count({ where: { createdAt: { gte: previousStart, lt: currentStart } } }),
+      ]);
+
+    const pctChange = (cur: number, prev: number): number => {
+      if (prev === 0) return cur > 0 ? 100 : 0;
+      return Math.round(((cur - prev) / prev) * 100);
+    };
+
+    const current = {
+      messages: curMsgs,
+      users: curUsers,
+      revenue: Number(curRevenue._sum.starsAmount ?? 0),
+      newCharacters: curChars,
+    };
+    const previous = {
+      messages: prevMsgs,
+      users: prevUsers,
+      revenue: Number(prevRevenue._sum.starsAmount ?? 0),
+      newCharacters: prevChars,
+    };
+
+    return {
+      current,
+      previous,
+      growth: {
+        messages: pctChange(current.messages, previous.messages),
+        users: pctChange(current.users, previous.users),
+        revenue: pctChange(current.revenue, previous.revenue),
+        newCharacters: pctChange(current.newCharacters, previous.newCharacters),
+      },
+    };
+  }
+
+  // ==========================================================================
+  // CACHED QUERY WRAPPERS
+  // ==========================================================================
+
+  /**
+   * Cached platform stats — avoids hitting DB on every request.
+   */
+  async getCachedPlatformStats(): Promise<PlatformStats> {
+    const cacheKey = AnalyticsKeys.cachedPlatformStats();
+    const cached = await redis.get(cacheKey);
+    if (cached) {
+      return JSON.parse(cached) as PlatformStats;
+    }
+
+    const stats = await this.getPlatformStats();
+    await redis.set(cacheKey, JSON.stringify(stats), 'EX', CacheTTL.MEDIUM); // 15 min
+    return stats;
+  }
+
+  /**
+   * Cached top characters — avoids expensive groupBy on every request.
+   */
+  async getCachedTopCharacters(
+    metric: 'messages' | 'revenue' | 'users' | 'rating' = 'messages',
+    days: number = 7,
+    limit: number = 20,
+  ): ReturnType<AnalyticsService['getTopCharacters']> {
+    const cacheKey = AnalyticsKeys.cachedTopCharacters(metric, days);
+    const cached = await redis.get(cacheKey);
+    if (cached) {
+      return JSON.parse(cached);
+    }
+
+    const results = await this.getTopCharacters(metric, days, limit);
+    await redis.set(cacheKey, JSON.stringify(results), 'EX', CacheTTL.MEDIUM); // 15 min
+    return results;
+  }
+
+  /**
+   * Cached creator performance.
+   */
+  async getCachedCreatorPerformance(
+    creatorId: string,
+    days: number = 30,
+  ): ReturnType<AnalyticsService['getCreatorPerformance']> {
+    const cacheKey = AnalyticsKeys.cachedCreatorPerf(creatorId, days);
+    const cached = await redis.get(cacheKey);
+    if (cached) {
+      return JSON.parse(cached);
+    }
+
+    const results = await this.getCreatorPerformance(creatorId, days);
+    await redis.set(cacheKey, JSON.stringify(results), 'EX', CacheTTL.MEDIUM_SHORT); // 5 min
+    return results;
   }
 }
 
