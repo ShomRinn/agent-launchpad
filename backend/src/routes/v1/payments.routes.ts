@@ -5,6 +5,7 @@ import { validate } from '../../middleware/validate.js';
 import { authenticateJwt } from '../../middleware/telegramAuth.js';
 import { paymentRateLimiter } from '../../middleware/rateLimit.js';
 import { paymentService, PaymentError } from '../../services/payment.service.js';
+import { userService } from '../../services/user.service.js';
 import { createChildLogger } from '../../utils/logger.js';
 import type { TgPreCheckoutQuery, TgSuccessfulPayment } from '../../utils/telegram-bot.js';
 import { env } from '../../config/index.js';
@@ -185,6 +186,24 @@ router.post(
 // ============================================================================
 // SUBSCRIPTION MANAGEMENT
 // ============================================================================
+
+/**
+ * GET /payments/plus/status
+ * Get the user's Plus subscription status.
+ */
+router.get(
+  '/plus/status',
+  authenticateJwt,
+  async (req: Request, res: Response) => {
+    try {
+      const userId = req.user!.id;
+      const status = await userService.getPlusStatus(userId);
+      sendSuccess(res, status);
+    } catch (error) {
+      handlePaymentError(res, error);
+    }
+  },
+);
 
 /**
  * POST /payments/plus/cancel

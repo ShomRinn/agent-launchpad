@@ -1,4 +1,5 @@
 import { prisma } from '../utils/db.js';
+import { redis } from '../utils/redis.js';
 import {
   createInvoiceLink,
   answerPreCheckoutQuery as tgAnswerPreCheckout,
@@ -558,6 +559,47 @@ class PaymentService {
     });
 
     logger.info({ userId }, 'Plus subscription cancellation requested');
+  }
+
+  /**
+   * Send renewal reminders to users whose Plus expires within 24 hours.
+   * Should be called periodically (e.g. every 6 hours).
+   */
+  async sendRenewalReminders(): Promise<number> {
+    const expiringSoon = await userService.getUsersExpiringWithin(24);
+    let sent = 0;
+
+    for (const user of expiringSoon) {
+      // Skip if we already sent a reminder for this period
+      const reminderKey = `plus_reminder:${user.id}:${user.plusExpiresAt.toISOString().slice(0, 10)}`;
+      const alreadySent = await redis.get(reminderKey);
+      if (alreadySent) continue;
+
+      const expDate = user.plusExpiresAt.toLocaleDateString('en-US', {
+        month: 'short', day: 'numeric',
+      });
+
+      try {
+        await sendMessage(env.TELEGRAM_BOT_TOKEN, {
+          chat_id: Number(user.telegramId),
+          text:
+            `⏰ Your Plus subscription expires on ${expDate}.\n\n` +
+            `If auto-renewal is on, you're all set! Otherwise, renew to keep your 50 daily messages and Plus perks.`,
+        });
+
+        // Mark reminder sent (TTL = 48h to avoid resending)
+        await redis.setex(reminderKey, 48 * 60 * 60, '1');
+        sent++;
+      } catch (error) {
+        logger.warn({ error, userId: user.id }, 'Failed to send renewal reminder');
+      }
+    }
+
+    if (sent > 0) {
+      logger.info({ sent }, 'Renewal reminders sent');
+    }
+
+    return sent;
   }
 
   /**

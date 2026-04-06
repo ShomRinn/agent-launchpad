@@ -396,6 +396,119 @@ class UserService {
     return user;
   }
 
+  // ==========================================================================
+  // PLUS SUBSCRIPTION
+  // ==========================================================================
+
+  /** Grace period after Plus expires before downgrading (hours) */
+  private static readonly PLUS_GRACE_PERIOD_HOURS = 72;
+
+  /**
+   * Get detailed Plus subscription status for a user.
+   */
+  async getPlusStatus(userId: string): Promise<{
+    isPlus: boolean;
+    expiresAt: string | null;
+    isInGracePeriod: boolean;
+    gracePeriodEndsAt: string | null;
+    daysRemaining: number;
+    autoRenew: boolean;
+    lastChargeId: string | null;
+  }> {
+    const user = await this.getUserById(userId);
+    if (!user) {
+      return {
+        isPlus: false, expiresAt: null, isInGracePeriod: false,
+        gracePeriodEndsAt: null, daysRemaining: 0, autoRenew: false, lastChargeId: null,
+      };
+    }
+
+    const now = new Date();
+    const expiresAt = user.plusExpiresAt;
+    const isExpired = expiresAt ? expiresAt < now : true;
+    const graceEnd = expiresAt
+      ? new Date(expiresAt.getTime() + UserService.PLUS_GRACE_PERIOD_HOURS * 60 * 60 * 1000)
+      : null;
+    const isInGracePeriod = user.isPlus && isExpired && graceEnd ? now < graceEnd : false;
+
+    const daysRemaining = expiresAt && !isExpired
+      ? Math.ceil((expiresAt.getTime() - now.getTime()) / (1000 * 60 * 60 * 24))
+      : 0;
+
+    // Check if auto-renew is active (look for uncancelled subscription payment)
+    const lastSub = await prisma.starTransaction.findFirst({
+      where: { userId, type: 'PLUS_SUBSCRIPTION', status: 'COMPLETED' },
+      orderBy: { completedAt: 'desc' },
+      select: { telegramPaymentId: true, metadata: true },
+    });
+
+    const meta = lastSub?.metadata as Record<string, unknown> | null;
+    const autoRenew = !!lastSub && !meta?.cancelledAt;
+
+    return {
+      isPlus: user.isPlus,
+      expiresAt: expiresAt?.toISOString() ?? null,
+      isInGracePeriod,
+      gracePeriodEndsAt: graceEnd?.toISOString() ?? null,
+      daysRemaining,
+      autoRenew,
+      lastChargeId: lastSub?.telegramPaymentId ?? null,
+    };
+  }
+
+  /**
+   * Expire Plus subscriptions that have passed the grace period.
+   * Returns the number of users downgraded.
+   */
+  async expirePlusSubscriptions(): Promise<number> {
+    const graceCutoff = new Date(
+      Date.now() - UserService.PLUS_GRACE_PERIOD_HOURS * 60 * 60 * 1000,
+    );
+
+    const { count } = await prisma.user.updateMany({
+      where: {
+        isPlus: true,
+        plusExpiresAt: { lt: graceCutoff },
+      },
+      data: {
+        isPlus: false,
+      },
+    });
+
+    if (count > 0) {
+      logger.info({ downgraded: count }, 'Expired Plus subscriptions');
+    }
+
+    return count;
+  }
+
+  /**
+   * Find users whose Plus subscription expires soon (for renewal reminders).
+   * Returns users expiring within the given hours window.
+   */
+  async getUsersExpiringWithin(hours: number): Promise<
+    Array<{ id: string; telegramId: bigint; firstName: string; plusExpiresAt: Date }>
+  > {
+    const now = new Date();
+    const cutoff = new Date(now.getTime() + hours * 60 * 60 * 1000);
+
+    return prisma.user.findMany({
+      where: {
+        isPlus: true,
+        plusExpiresAt: {
+          gt: now,
+          lte: cutoff,
+        },
+      },
+      select: {
+        id: true,
+        telegramId: true,
+        firstName: true,
+        plusExpiresAt: true,
+      },
+    }) as Promise<Array<{ id: string; telegramId: bigint; firstName: string; plusExpiresAt: Date }>>;
+  }
+
   /**
    * Ban a user
    */
