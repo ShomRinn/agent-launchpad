@@ -10,6 +10,7 @@ import {
   globalRateLimiter,
   requestContext,
   securityHeaders,
+  sanitizeInput,
 } from './middleware/index.js';
 import routes from './routes/index.js';
 
@@ -47,6 +48,9 @@ export function createApp(): express.Application {
   // Body parsing
   app.use(express.json({ limit: '10mb' }));
   app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+
+  // Input sanitization
+  app.use(sanitizeInput);
 
   // Request logging (use morgan in dev, rely on requestContext in prod)
   if (isDev) {
