@@ -16,6 +16,7 @@ import { energyService } from './energy.service.js';
 import { userService } from './user.service.js';
 import { llmService } from './llm.service.js';
 import { ttsService, TTSError } from './tts.service.js';
+import { paymentService } from './payment.service.js';
 import { botCache } from './cache/bot.cache.js';
 import { rateLimitCache, RateLimitConfigs } from './cache/ratelimit.cache.js';
 import { env } from '../config/index.js';
@@ -70,6 +71,28 @@ class MessageHandlerService {
     const startTime = Date.now();
 
     try {
+      // Payment updates — forward to payment service
+      if (update.pre_checkout_query) {
+        await paymentService.handlePreCheckoutQuery(update.pre_checkout_query);
+        return;
+      }
+
+      if (update.message?.successful_payment) {
+        const telegramUserId = update.message.from?.id;
+        if (telegramUserId) {
+          await paymentService.handleSuccessfulPayment(telegramUserId, update.message.successful_payment);
+        }
+        return;
+      }
+
+      if (update.message?.refunded_payment) {
+        const telegramUserId = update.message.from?.id;
+        if (telegramUserId) {
+          await paymentService.handleRefundedPayment(telegramUserId, update.message.refunded_payment);
+        }
+        return;
+      }
+
       if (update.callback_query) {
         await this.handleCallbackQuery(characterId, update.callback_query);
         return;

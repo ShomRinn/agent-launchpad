@@ -199,6 +199,9 @@ export interface TgMessage {
     file_size?: number;
   }>;
   caption?: string;
+  // Payment fields
+  successful_payment?: TgSuccessfulPayment;
+  refunded_payment?: TgRefundedPayment;
 }
 
 export interface TgCallbackQuery {
@@ -219,6 +222,7 @@ export interface TgUpdate {
   update_id: number;
   message?: TgMessage;
   callback_query?: TgCallbackQuery;
+  pre_checkout_query?: TgPreCheckoutQuery;
 }
 
 export interface SendMessageOptions {
@@ -312,4 +316,200 @@ export async function sendVoice(
   if (options?.duration) formData.append('duration', options.duration.toString());
 
   return callApiMultipart<TgMessage>(token, 'sendVoice', formData);
+}
+
+// ============================================================================
+// PAYMENTS API (Telegram Stars)
+// ============================================================================
+
+export interface LabeledPrice {
+  label: string;
+  amount: number;
+}
+
+export interface CreateInvoiceLinkOptions {
+  title: string;
+  description: string;
+  payload: string;
+  prices: LabeledPrice[];
+  /** Set to 2592000 (30 days) for subscriptions */
+  subscription_period?: number;
+  photo_url?: string;
+  photo_size?: number;
+  photo_width?: number;
+  photo_height?: number;
+}
+
+export interface SendInvoiceOptions {
+  chat_id: number | string;
+  title: string;
+  description: string;
+  payload: string;
+  prices: LabeledPrice[];
+  subscription_period?: number;
+  photo_url?: string;
+  photo_size?: number;
+  photo_width?: number;
+  photo_height?: number;
+  start_parameter?: string;
+  reply_markup?: Record<string, unknown>;
+}
+
+export interface TgPreCheckoutQuery {
+  id: string;
+  from: {
+    id: number;
+    is_bot: boolean;
+    first_name: string;
+    last_name?: string;
+    username?: string;
+    language_code?: string;
+  };
+  currency: string;
+  total_amount: number;
+  invoice_payload: string;
+}
+
+export interface TgSuccessfulPayment {
+  currency: string;
+  total_amount: number;
+  invoice_payload: string;
+  telegram_payment_charge_id: string;
+  provider_payment_charge_id: string;
+  subscription_expiration_date?: number;
+  is_recurring?: true;
+  is_first_recurring?: true;
+}
+
+export interface TgRefundedPayment {
+  currency: string;
+  total_amount: number;
+  invoice_payload: string;
+  telegram_payment_charge_id: string;
+  provider_payment_charge_id?: string;
+}
+
+export interface StarTransaction {
+  id: string;
+  amount: number;
+  nanostar_amount?: number;
+  date: number;
+  source?: Record<string, unknown>;
+  receiver?: Record<string, unknown>;
+}
+
+/**
+ * Create a shareable invoice link for Stars payment.
+ */
+export async function createInvoiceLink(
+  token: string,
+  options: CreateInvoiceLinkOptions,
+): Promise<string> {
+  return callApi<string>(token, 'createInvoiceLink', {
+    title: options.title,
+    description: options.description,
+    payload: options.payload,
+    provider_token: '',
+    currency: 'XTR',
+    prices: options.prices,
+    subscription_period: options.subscription_period,
+    photo_url: options.photo_url,
+    photo_size: options.photo_size,
+    photo_width: options.photo_width,
+    photo_height: options.photo_height,
+  });
+}
+
+/**
+ * Send an invoice message directly to a chat.
+ */
+export async function sendInvoice(
+  token: string,
+  options: SendInvoiceOptions,
+): Promise<TgMessage> {
+  return callApi<TgMessage>(token, 'sendInvoice', {
+    chat_id: options.chat_id,
+    title: options.title,
+    description: options.description,
+    payload: options.payload,
+    provider_token: '',
+    currency: 'XTR',
+    prices: options.prices,
+    subscription_period: options.subscription_period,
+    photo_url: options.photo_url,
+    photo_size: options.photo_size,
+    photo_width: options.photo_width,
+    photo_height: options.photo_height,
+    start_parameter: options.start_parameter,
+    reply_markup: options.reply_markup,
+  });
+}
+
+/**
+ * Respond to a pre-checkout query (must respond within 10 seconds).
+ */
+export async function answerPreCheckoutQuery(
+  token: string,
+  preCheckoutQueryId: string,
+  ok: boolean,
+  errorMessage?: string,
+): Promise<boolean> {
+  return callApi<boolean>(token, 'answerPreCheckoutQuery', {
+    pre_checkout_query_id: preCheckoutQueryId,
+    ok,
+    error_message: errorMessage,
+  });
+}
+
+/**
+ * Refund a Stars payment.
+ */
+export async function refundStarPayment(
+  token: string,
+  userId: number,
+  telegramPaymentChargeId: string,
+): Promise<boolean> {
+  return callApi<boolean>(token, 'refundStarPayment', {
+    user_id: userId,
+    telegram_payment_charge_id: telegramPaymentChargeId,
+  });
+}
+
+/**
+ * Get the bot's Star transaction history.
+ */
+export async function getStarTransactions(
+  token: string,
+  offset?: number,
+  limit?: number,
+): Promise<{ transactions: StarTransaction[] }> {
+  return callApi<{ transactions: StarTransaction[] }>(token, 'getStarTransactions', {
+    offset,
+    limit: limit ?? 100,
+  });
+}
+
+/**
+ * Get the bot's current Star balance.
+ */
+export async function getMyStarBalance(
+  token: string,
+): Promise<{ amount: number; nanostar_amount?: number }> {
+  return callApi<{ amount: number; nanostar_amount?: number }>(token, 'getMyStarBalance');
+}
+
+/**
+ * Cancel or re-enable a user's Star subscription.
+ */
+export async function editUserStarSubscription(
+  token: string,
+  userId: number,
+  telegramPaymentChargeId: string,
+  isCanceled: boolean,
+): Promise<boolean> {
+  return callApi<boolean>(token, 'editUserStarSubscription', {
+    user_id: userId,
+    telegram_payment_charge_id: telegramPaymentChargeId,
+    is_canceled: isCanceled,
+  });
 }
