@@ -543,6 +543,9 @@ class MessageHandlerService {
       },
     });
 
+    // Real-time bot start analytics counter
+    analyticsService.trackBotStart(characterId, userId).catch(() => {});
+
     // Increment totalUsers on first interaction
     if (isNewUser) {
       await prisma.character.update({

@@ -69,6 +69,11 @@ const AnalyticsKeys = {
   platformActiveHLL: (date: string) => `analytics:platform:active:${date}`,
   featureUsage: (feature: string, date: string) => `analytics:feature:${feature}:${date}`,
   errorCount: (characterId: string, date: string) => `analytics:errors:${characterId}:${date}`,
+  paymentCount: (characterId: string, date: string) => `analytics:payments:${characterId}:${date}`,
+  paymentStars: (characterId: string, date: string) => `analytics:paymentstars:${characterId}:${date}`,
+  botStarts: (characterId: string, date: string) => `analytics:starts:${characterId}:${date}`,
+  sessionStart: (characterId: string, userId: string) => `analytics:session:${characterId}:${userId}`,
+  sessionDurations: (characterId: string, date: string) => `analytics:sessiondur:${characterId}:${date}`,
 };
 
 // ============================================================================
@@ -122,6 +127,9 @@ class AnalyticsService {
     pipeline.pfadd(platformKey, userId);
     pipeline.expire(platformKey, CacheTTL.VERY_LONG * 2);
     await pipeline.exec();
+
+    // Touch session for duration tracking
+    this.touchSession(characterId, userId).catch(() => {});
   }
 
   /**
@@ -142,6 +150,119 @@ class AnalyticsService {
     const key = AnalyticsKeys.errorCount(characterId, today);
     await redis.incr(key);
     await redis.expire(key, CacheTTL.VERY_LONG * 2);
+  }
+
+  /**
+   * Track a successful payment event (energy purchase, subscription, tip).
+   */
+  async trackPaymentEvent(
+    characterId: string,
+    userId: string,
+    type: 'energy' | 'subscription' | 'tip',
+    starsAmount: number,
+  ): Promise<void> {
+    const today = dateStr(new Date());
+    const countKey = AnalyticsKeys.paymentCount(characterId, today);
+    const starsKey = AnalyticsKeys.paymentStars(characterId, today);
+    const platformKey = AnalyticsKeys.platformActiveHLL(today);
+
+    const pipeline = redis.pipeline();
+    pipeline.incr(countKey);
+    pipeline.expire(countKey, CacheTTL.VERY_LONG * 2);
+    pipeline.incrby(starsKey, starsAmount);
+    pipeline.expire(starsKey, CacheTTL.VERY_LONG * 2);
+    pipeline.pfadd(platformKey, userId);
+    pipeline.expire(platformKey, CacheTTL.VERY_LONG * 2);
+    await pipeline.exec();
+
+    // Track payment type as feature usage
+    await this.trackFeatureUsage(`payment_${type}`);
+  }
+
+  /**
+   * Track a /start bot interaction event.
+   */
+  async trackBotStart(characterId: string, userId: string): Promise<void> {
+    const today = dateStr(new Date());
+    const startKey = AnalyticsKeys.botStarts(characterId, today);
+    const activeKey = AnalyticsKeys.activeUsersHLL(characterId, today);
+    const platformKey = AnalyticsKeys.platformActiveHLL(today);
+
+    const pipeline = redis.pipeline();
+    pipeline.incr(startKey);
+    pipeline.expire(startKey, CacheTTL.VERY_LONG * 2);
+    pipeline.pfadd(activeKey, userId);
+    pipeline.expire(activeKey, CacheTTL.VERY_LONG * 2);
+    pipeline.pfadd(platformKey, userId);
+    pipeline.expire(platformKey, CacheTTL.VERY_LONG * 2);
+    await pipeline.exec();
+
+    // Begin a session for this user-character pair
+    await this.trackSessionStart(characterId, userId);
+  }
+
+  /**
+   * Record session start timestamp for a user-character pair.
+   * Sessions auto-expire after 30 minutes of inactivity.
+   */
+  async trackSessionStart(characterId: string, userId: string): Promise<void> {
+    const key = AnalyticsKeys.sessionStart(characterId, userId);
+    const existing = await redis.get(key);
+    if (!existing) {
+      // New session — record start time
+      await redis.set(key, Date.now().toString(), 'EX', 1800); // 30min TTL
+    } else {
+      // Session still active — extend TTL
+      await redis.expire(key, 1800);
+    }
+  }
+
+  /**
+   * End a session and record its duration.
+   * Called when a user's session naturally ends (or on message to compute rolling duration).
+   */
+  async trackSessionEnd(characterId: string, userId: string): Promise<void> {
+    const key = AnalyticsKeys.sessionStart(characterId, userId);
+    const startTs = await redis.get(key);
+    if (!startTs) return;
+
+    const durationMs = Date.now() - Number(startTs);
+    const durationMins = Math.round(durationMs / 60000);
+
+    if (durationMins > 0 && durationMins < 480) {
+      // Cap at 8 hours to filter out stale sessions
+      const today = dateStr(new Date());
+      const durKey = AnalyticsKeys.sessionDurations(characterId, today);
+      // Store as list of durations for averaging later
+      await redis.rpush(durKey, durationMins.toString());
+      await redis.expire(durKey, CacheTTL.VERY_LONG * 2);
+    }
+
+    await redis.del(key);
+  }
+
+  /**
+   * Touch a session — extend TTL on message activity, and if session was
+   * started more than 30 min ago, close it and start a new one.
+   */
+  async touchSession(characterId: string, userId: string): Promise<void> {
+    const key = AnalyticsKeys.sessionStart(characterId, userId);
+    const startTs = await redis.get(key);
+    if (!startTs) {
+      // No active session — start one
+      await redis.set(key, Date.now().toString(), 'EX', 1800);
+      return;
+    }
+
+    const elapsed = Date.now() - Number(startTs);
+    if (elapsed > 30 * 60 * 1000) {
+      // Session exceeded 30 min since last start — close and start new
+      await this.trackSessionEnd(characterId, userId);
+      await redis.set(key, Date.now().toString(), 'EX', 1800);
+    } else {
+      // Extend TTL
+      await redis.expire(key, 1800);
+    }
   }
 
   // ==========================================================================
@@ -330,6 +451,16 @@ class AnalyticsService {
       where: { characterId, createdAt: { gte: dayStart, lt: dayEnd } },
     });
 
+    // Session duration average from Redis
+    const dateKey = dateStr(dayStart);
+    const durKey = AnalyticsKeys.sessionDurations(characterId, dateKey);
+    const sessionDurations = await redis.lrange(durKey, 0, -1);
+    let avgSessionMins = 0;
+    if (sessionDurations.length > 0) {
+      const total = sessionDurations.reduce((sum, d) => sum + Number(d), 0);
+      avgSessionMins = Math.round(total / sessionDurations.length);
+    }
+
     // Upsert daily record
     await prisma.characterAnalyticsDaily.upsert({
       where: { characterId_date: { characterId, date: dayStart } },
@@ -339,7 +470,7 @@ class AnalyticsService {
         messageCount: msgAgg._count,
         uniqueUsers,
         newUsers: newUsersCount,
-        avgSessionMins: 0, // not tracked at message level
+        avgSessionMins,
         revenue: revenueAgg._sum.starsAmount ?? 0,
         energySold: revenueAgg._sum.energyAmount ?? 0,
         tips: tipsAgg._sum.starsAmount ?? 0,

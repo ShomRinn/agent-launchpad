@@ -14,6 +14,7 @@ import {
 } from '../utils/telegram-bot.js';
 import { energyService } from './energy.service.js';
 import { userService } from './user.service.js';
+import { analyticsService } from './analytics.service.js';
 import { env } from '../config/index.js';
 import { createChildLogger } from '../utils/logger.js';
 import crypto from 'crypto';
@@ -665,6 +666,9 @@ class PaymentService {
       data: { totalRevenue: { increment: payment.total_amount } },
     }).catch((err) => logger.error({ err, characterId }, 'Failed to update character revenue'));
 
+    // Track payment event in analytics
+    analyticsService.trackPaymentEvent(characterId, userId, 'energy', payment.total_amount).catch(() => {});
+
     // Send confirmation to user
     const character = await prisma.character.findUnique({
       where: { id: characterId },
@@ -729,6 +733,9 @@ class PaymentService {
         plusExpiresAt: expiresAt,
       },
     });
+
+    // Track subscription payment in analytics (no specific character)
+    analyticsService.trackPaymentEvent('platform', userId, 'subscription', payment.total_amount).catch(() => {});
 
     const label = payment.is_first_recurring
       ? 'Plus subscription activated'
