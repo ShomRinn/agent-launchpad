@@ -221,11 +221,11 @@ const CharacterCard = memo(function CharacterCard({ character }: { character: My
                     Edit
                   </Link>
                   <Link
-                    href="/earnings"
+                    href={`/analytics/${character.id}`}
                     className="w-full flex items-center gap-2 px-3 py-2 text-sm hover:bg-muted transition-colors"
                   >
                     <BarChart3 className="w-4 h-4" />
-                    Earnings
+                    Analytics
                   </Link>
                   <Link
                     href={`/catalog/${character.id}`}
