@@ -7,7 +7,7 @@ const logger = createChildLogger('energy-cache');
 export interface CachedUserEnergy {
   // Global daily energy
   dailyEnergyUsed: number;
-  dailyEnergyLimit: number; // 50 for free, 300 for Plus
+  dailyEnergyLimit: number; // 10 for free, 50 for Plus
   energyResetAt: number; // Unix timestamp
   bonusEnergy: number;
 
@@ -27,8 +27,8 @@ export interface CachedCharacterEnergy {
 }
 
 class EnergyCacheService {
-  private readonly FREE_DAILY_LIMIT = 50;
-  private readonly PLUS_DAILY_LIMIT = 300;
+  private readonly FREE_DAILY_LIMIT = 10;
+  private readonly PLUS_DAILY_LIMIT = 50;
 
   /**
    * Get user's global energy balance from cache

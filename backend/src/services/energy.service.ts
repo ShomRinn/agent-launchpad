@@ -135,11 +135,13 @@ class EnergyService {
       };
     }
 
-    // 1. Try character-specific energy first
+    // 1. Try character-specific energy first (atomic conditional update)
     if (balance.characterEnergy >= amount) {
-      await prisma.userCharacterEnergy.update({
+      const { count } = await prisma.userCharacterEnergy.updateMany({
         where: {
-          userId_characterId: { userId, characterId },
+          userId,
+          characterId,
+          balance: { gte: amount },
         },
         data: {
           balance: { decrement: amount },
@@ -147,16 +149,19 @@ class EnergyService {
         },
       });
 
-      await this.invalidateCache(userId, characterId);
+      if (count > 0) {
+        await this.invalidateCache(userId, characterId);
 
-      return {
-        success: true,
-        source: 'character',
-        amountUsed: amount,
-        remainingCharacterEnergy: balance.characterEnergy - amount,
-        remainingDailyEnergy: balance.dailyEnergyRemaining,
-        remainingBonusEnergy: balance.bonusEnergy,
-      };
+        return {
+          success: true,
+          source: 'character',
+          amountUsed: amount,
+          remainingCharacterEnergy: balance.characterEnergy - amount,
+          remainingDailyEnergy: balance.dailyEnergyRemaining,
+          remainingBonusEnergy: balance.bonusEnergy,
+        };
+      }
+      // Race lost — fall through to daily energy
     }
 
     // 2. Try daily energy
@@ -308,7 +313,8 @@ class EnergyService {
   }
 
   /**
-   * Get energy usage history for a user-character pair
+   * Get combined energy history for a user-character pair
+   * (purchases + usage, merged and sorted by date).
    */
   async getEnergyHistory(
     userId: string,
@@ -319,26 +325,61 @@ class EnergyService {
       id: string;
       type: 'PURCHASE' | 'USAGE';
       amount: number;
+      stars?: number;
       createdAt: Date;
     }>
   > {
-    // Get messages as usage records (each message costs 1 energy)
-    const messages = await prisma.message.findMany({
-      where: { userId, characterId, isFromUser: true },
-      select: {
-        id: true,
-        createdAt: true,
-      },
-      orderBy: { createdAt: 'desc' },
-      take: limit,
-    });
+    // Fetch purchases and usage in parallel
+    const [purchases, messages] = await Promise.all([
+      prisma.starTransaction.findMany({
+        where: {
+          userId,
+          characterId,
+          type: 'ENERGY_PURCHASE',
+          status: 'COMPLETED',
+        },
+        select: { id: true, energyAmount: true, starsAmount: true, completedAt: true },
+        orderBy: { completedAt: 'desc' },
+        take: limit,
+      }),
+      prisma.message.findMany({
+        where: { userId, characterId, isFromUser: true },
+        select: { id: true, createdAt: true },
+        orderBy: { createdAt: 'desc' },
+        take: limit,
+      }),
+    ]);
 
-    return messages.map((m) => ({
-      id: m.id,
-      type: 'USAGE' as const,
-      amount: 1, // Each user message costs 1 energy
-      createdAt: m.createdAt,
-    }));
+    const history: Array<{
+      id: string;
+      type: 'PURCHASE' | 'USAGE';
+      amount: number;
+      stars?: number;
+      createdAt: Date;
+    }> = [];
+
+    for (const p of purchases) {
+      history.push({
+        id: p.id,
+        type: 'PURCHASE',
+        amount: p.energyAmount ?? 0,
+        stars: p.starsAmount,
+        createdAt: p.completedAt ?? new Date(),
+      });
+    }
+
+    for (const m of messages) {
+      history.push({
+        id: m.id,
+        type: 'USAGE',
+        amount: 1,
+        createdAt: m.createdAt,
+      });
+    }
+
+    // Sort descending by date and trim
+    history.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+    return history.slice(0, limit);
   }
 
   /**
@@ -362,11 +403,35 @@ class EnergyService {
     bonusPercent: number;
   }> {
     return [
-      { energy: 10, stars: 10, bonusPercent: 0 },
-      { energy: 50, stars: 45, bonusPercent: 10 },
-      { energy: 100, stars: 80, bonusPercent: 20 },
-      { energy: 500, stars: 350, bonusPercent: 30 },
+      { energy: 20, stars: 10, bonusPercent: 0 },
+      { energy: 50, stars: 20, bonusPercent: 25 },
+      { energy: 150, stars: 50, bonusPercent: 50 },
     ];
+  }
+
+  /**
+   * Batch reset daily energy for all users whose reset time has passed.
+   * Meant to be called by a scheduled job (e.g. every hour or at midnight UTC).
+   */
+  async resetAllDailyEnergy(): Promise<number> {
+    const todayMidnight = new Date();
+    todayMidnight.setUTCHours(0, 0, 0, 0);
+
+    const { count } = await prisma.user.updateMany({
+      where: {
+        energyResetAt: { lt: todayMidnight },
+      },
+      data: {
+        dailyEnergyUsed: 0,
+        energyResetAt: new Date(),
+      },
+    });
+
+    if (count > 0) {
+      logger.info({ resetCount: count }, 'Batch daily energy reset completed');
+    }
+
+    return count;
   }
 
   /**

@@ -6,6 +6,7 @@ import { connectRedis, disconnectRedis } from './utils/redis.js';
 import { pubsub } from './services/cache/pubsub.service.js';
 import { botRunner } from './services/bot-runner.service.js';
 import { paymentService } from './services/payment.service.js';
+import { energyService } from './services/energy.service.js';
 
 const app = createApp();
 
@@ -29,6 +30,15 @@ async function startServer(): Promise<void> {
     await paymentService.setupMainBotWebhook();
     logger.info('✅ Payment webhook configured');
 
+    // Schedule daily energy reset (runs every hour, batch resets users past midnight)
+    const energyResetTimer = setInterval(
+      () => energyService.resetAllDailyEnergy().catch((err) => logger.error({ err }, 'Energy reset error')),
+      60 * 60 * 1000, // every hour
+    );
+    // Run once immediately on startup
+    energyService.resetAllDailyEnergy().catch((err) => logger.error({ err }, 'Initial energy reset error'));
+    logger.info('✅ Energy reset scheduler started');
+
     // Start HTTP server
     const server = app.listen(env.PORT, env.HOST, () => {
       logger.info(`🚀 Server running at http://${env.HOST}:${env.PORT}`);
@@ -44,6 +54,7 @@ async function startServer(): Promise<void> {
         logger.info('HTTP server closed');
 
         try {
+          clearInterval(energyResetTimer);
           await botRunner.shutdown();
           await pubsub.shutdown();
           await disconnectDatabase();

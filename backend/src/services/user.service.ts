@@ -269,13 +269,15 @@ class UserService {
   }
 
   /**
-   * Check if energy should be reset (24 hours passed)
+   * Check if energy should be reset (past midnight UTC since last reset).
    */
   shouldResetEnergy(user: User): boolean {
     const now = new Date();
     const resetAt = user.energyResetAt;
-    const hoursSinceReset = (now.getTime() - resetAt.getTime()) / (1000 * 60 * 60);
-    return hoursSinceReset >= 24;
+    // Reset if we've crossed a midnight UTC boundary since the last reset
+    const todayMidnight = new Date(now);
+    todayMidnight.setUTCHours(0, 0, 0, 0);
+    return resetAt < todayMidnight;
   }
 
   /**
@@ -294,7 +296,7 @@ class UserService {
   }
 
   /**
-   * Use daily energy
+   * Use daily energy (atomic — uses conditional DB update to prevent races).
    */
   async useDailyEnergy(userId: string, amount: number = 1): Promise<{
     success: boolean;
@@ -309,7 +311,6 @@ class UserService {
     // Reset energy if needed
     if (this.shouldResetEnergy(user)) {
       await this.resetDailyEnergy(userId);
-      // Refetch user after reset
       const refreshedUser = await prisma.user.findUnique({ where: { id: userId } });
       if (!refreshedUser) {
         return { success: false, remainingDaily: 0, remainingBonus: 0 };
@@ -321,13 +322,21 @@ class UserService {
     const dailyRemaining = dailyLimit - user.dailyEnergyUsed;
 
     if (dailyRemaining >= amount) {
-      // Use daily energy
-      await prisma.user.update({
-        where: { id: userId },
+      // Atomic: only increment if dailyEnergyUsed hasn't exceeded limit since we read
+      const { count } = await prisma.user.updateMany({
+        where: {
+          id: userId,
+          dailyEnergyUsed: { lte: dailyLimit - amount },
+        },
         data: {
           dailyEnergyUsed: { increment: amount },
         },
       });
+
+      if (count === 0) {
+        // Race lost — someone else consumed the energy
+        return { success: false, remainingDaily: 0, remainingBonus: user.bonusEnergy };
+      }
 
       await this.invalidateUserCache(userId);
 
@@ -337,13 +346,20 @@ class UserService {
         remainingBonus: user.bonusEnergy,
       };
     } else if (user.bonusEnergy >= amount) {
-      // Use bonus energy
-      await prisma.user.update({
-        where: { id: userId },
+      // Atomic: only decrement if bonusEnergy is still sufficient
+      const { count } = await prisma.user.updateMany({
+        where: {
+          id: userId,
+          bonusEnergy: { gte: amount },
+        },
         data: {
           bonusEnergy: { decrement: amount },
         },
       });
+
+      if (count === 0) {
+        return { success: false, remainingDaily: dailyRemaining, remainingBonus: 0 };
+      }
 
       await this.invalidateUserCache(userId);
 
