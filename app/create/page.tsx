@@ -1,7 +1,7 @@
 "use client"
 
 import { useState, useCallback, useRef, useEffect } from "react"
-import { useRouter } from "next/navigation"
+import { useRouter, useSearchParams } from "next/navigation"
 import Link from "next/link"
 import { useForm, Controller } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
@@ -154,6 +154,14 @@ async function updateDraft(id: string, data: Record<string, unknown>): Promise<v
   })
 }
 
+async function registerBotToken(characterId: string, token: string): Promise<{ botUsername: string }> {
+  const res = await apiFetch<{ data: { botUsername: string } }>(`/characters/${characterId}/bot/register`, {
+    method: "POST",
+    body: JSON.stringify({ token }),
+  })
+  return { botUsername: res.data.botUsername }
+}
+
 async function uploadAvatarFile(characterId: string, file: File): Promise<{ avatarUrl: string; thumbnailUrl: string }> {
   const token = apiClient.getAccessToken()
   const formData = new FormData()
@@ -172,18 +180,24 @@ async function uploadAvatarFile(characterId: string, file: File): Promise<{ avat
 // ============================================================================
 // WIZARD HEADER
 // ============================================================================
+const STEP_LABELS = ["Basics", "Personality", "Capabilities", "Rules", "Launch"]
+
 function WizardHeader({
   step,
   totalSteps,
   title,
   onBack,
   isSaving,
+  canNavigate,
+  onStepClick,
 }: {
   step: number
   totalSteps: number
   title: string
   onBack: () => void
   isSaving?: boolean
+  canNavigate?: boolean
+  onStepClick?: (s: number) => void
 }) {
   return (
     <div className="sticky top-0 z-40 bg-background/95 backdrop-blur-sm border-b border-border px-4 py-3">
@@ -205,12 +219,31 @@ function WizardHeader({
           </div>
         )}
       </div>
-      <div className="h-1 bg-muted rounded-full overflow-hidden">
-        <div
-          className="h-full bg-primary rounded-full transition-all duration-300"
-          style={{ width: `${(step / totalSteps) * 100}%` }}
-        />
-      </div>
+      {canNavigate ? (
+        <div className="flex gap-1">
+          {Array.from({ length: totalSteps }, (_, i) => i + 1).map((s) => (
+            <button
+              key={s}
+              onClick={() => onStepClick?.(s)}
+              className={`flex-1 h-1.5 rounded-full transition-all duration-200 ${
+                s === step
+                  ? "bg-primary"
+                  : s < step
+                  ? "bg-primary/50 hover:bg-primary/70"
+                  : "bg-muted hover:bg-muted-foreground/30"
+              }`}
+              title={STEP_LABELS[s - 1]}
+            />
+          ))}
+        </div>
+      ) : (
+        <div className="h-1 bg-muted rounded-full overflow-hidden">
+          <div
+            className="h-full bg-primary rounded-full transition-all duration-300"
+            style={{ width: `${(step / totalSteps) * 100}%` }}
+          />
+        </div>
+      )}
     </div>
   )
 }
@@ -257,6 +290,7 @@ function Step1Basics({
   const [avatarFile, setAvatarFile] = useState<File | null>(null)
   const [avatarPreview, setAvatarPreview] = useState<string | null>(data.avatarPreview || null)
   const [submitError, setSubmitError] = useState<string | null>(null)
+  const [wantsChangeToken, setWantsChangeToken] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const watchedName = watch("name")
@@ -419,6 +453,17 @@ function Step1Basics({
         })
       }
 
+      // Register bot token if provided
+      if (formData.botToken && charId) {
+        try {
+          await registerBotToken(charId, formData.botToken)
+          setData({ ...data, hasBotToken: true, botToken: formData.botToken || "" })
+        } catch (err) {
+          setSubmitError(err instanceof Error ? err.message : "Failed to register bot token. Check the token and try again.")
+          return
+        }
+      }
+
       // Upload avatar if selected
       if (avatarFile && charId) {
         await uploadAvatarFile(charId, avatarFile)
@@ -437,12 +482,29 @@ function Step1Basics({
         {/* Bot Token */}
         <div>
           <label className="text-sm font-medium mb-2 block">Telegram Bot Token</label>
-          <input
-            type="text"
-            placeholder="123456:ABC-DEF1234..."
-            {...register("botToken")}
-            className="w-full bg-input border border-border rounded-xl px-4 py-3 text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/50"
-          />
+          {data.hasBotToken && !wantsChangeToken ? (
+            <div className="w-full bg-input border border-success/40 rounded-xl px-4 py-3 text-sm flex items-center gap-2">
+              <Check className="w-4 h-4 text-success" />
+              <span className="text-success">Bot token already configured</span>
+              <button
+                type="button"
+                onClick={() => setWantsChangeToken(true)}
+                className="ml-auto text-xs text-primary hover:underline"
+              >
+                Change token
+              </button>
+            </div>
+          ) : (
+            <input
+              type="text"
+              placeholder={data.hasBotToken ? "Enter new token to replace current one..." : "123456:ABC-DEF1234..."}
+              {...register("botToken")}
+              className="w-full bg-input border border-border rounded-xl px-4 py-3 text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/50"
+            />
+          )}
+          <p className="text-xs text-muted-foreground mt-1">
+            {data.hasBotToken && !wantsChangeToken ? "Bot is already connected. Click 'Change token' only if you want to replace it." : data.hasBotToken ? "Enter a new token to replace the current bot." : "Optional — you can add this later before publishing."}
+          </p>
           <button
             type="button"
             onClick={() => setShowBotGuide(!showBotGuide)}
@@ -1906,7 +1968,7 @@ function Step5Launch({
   const [publishError, setPublishError] = useState<string | null>(null)
   const [botUsername, setBotUsername] = useState<string | null>(null)
 
-  const hasToken = !!data.botToken
+  const hasToken = !!data.botToken || data.hasBotToken
   const hasInfo = !!(data.name && data.tagline)
   const hasPersonality = !!(data.systemPrompt && data.systemPrompt.length >= 50)
   const hasWelcome = !!(data.welcomeMessage && data.welcomeMessage.length >= 10)
@@ -1916,7 +1978,7 @@ function Step5Launch({
     { label: "Character Info", value: hasInfo ? "Complete" : "Incomplete", status: hasInfo ? "success" : "error" },
     { label: "Personality", value: hasPersonality ? "Defined" : "Missing", status: hasPersonality ? "success" : "error" },
     { label: "Welcome Message", value: hasWelcome ? "Set" : "Missing", status: hasWelcome ? "success" : "error" },
-    { label: "Bot Token", value: hasToken ? "Provided" : "Not yet (optional)", status: hasToken ? "success" : "warning" },
+    { label: "Bot Token", value: hasToken ? "Connected" : "Not yet (optional)", status: hasToken ? "success" : "warning" },
     { label: "Capabilities", value: `Text${data.hasVoice ? ", Voice" : ""}${data.hasPhoto ? ", Photo" : ""}`, status: "success" as const },
     { label: "Access", value: data.accessLevel === "free" ? "Free" : "Plus Only", status: "success" as const },
   ]
@@ -2148,6 +2210,7 @@ function Step5Launch({
 // ============================================================================
 interface WizardData {
   botToken: string
+  hasBotToken: boolean
   name: string
   tagline: string
   selectedGenres: string[]
@@ -2173,11 +2236,15 @@ interface WizardData {
 // ============================================================================
 export default function CreateCharacterPage() {
   const router = useRouter()
+  const searchParams = useSearchParams()
+  const editId = searchParams.get("edit")
   const [step, setStep] = useState(1)
-  const [draftId, setDraftId] = useState<string | null>(null)
+  const [draftId, setDraftId] = useState<string | null>(editId)
   const [isSaving, setIsSaving] = useState(false)
+  const [isLoadingDraft, setIsLoadingDraft] = useState(!!editId)
   const [data, setData] = useState<WizardData>({
     botToken: "",
+    hasBotToken: false,
     name: "",
     tagline: "",
     selectedGenres: [],
@@ -2196,6 +2263,43 @@ export default function CreateCharacterPage() {
     accessLevel: "free",
     visibility: "public",
   })
+
+  // Load existing draft for editing
+  useEffect(() => {
+    if (!editId) return
+    setIsLoadingDraft(true)
+    apiFetch<{ data: { character: Record<string, unknown> } }>(`/characters/${editId}`)
+      .then((res) => {
+        const c = res.data.character
+        setData({
+          botToken: "",
+          hasBotToken: !!(c.hasBotToken),
+          name: (c.name as string) || "",
+          tagline: (c.tagline as string) || "",
+          selectedGenres: (c.genres as string[]) || [],
+          selectedLanguages: (c.languages as string[]) || ["en"],
+          is18Plus: (c.isAdult as boolean) || false,
+          selectedGradient: (c.gradientIndex as number) || 0,
+          avatarPreview: (c.thumbnailUrl as string) || undefined,
+          personalityTemplate: "",
+          systemPrompt: (c.systemPrompt as string) || "",
+          welcomeMessage: (c.welcomeMessage as string) || "",
+          creativity: (c.creativity as number) ?? 50,
+          hasVoice: (c.hasVoice as boolean) || false,
+          hasPhoto: (c.hasPhoto as boolean) || false,
+          selectedVoice: (c.voiceStyle as string) || "warm",
+          selectedArtStyle: (c.artStyle as string) || "anime",
+          topicsToAvoid: (c.topicsToAvoid as string[]) || [],
+          accessLevel: c.accessLevel === "PLUS_ONLY" ? "plus" : "free",
+          visibility: c.visibility === "UNLISTED" ? "unlisted" : "public",
+        })
+        setDraftId(editId)
+      })
+      .catch((err) => {
+        console.error("Failed to load draft:", err)
+      })
+      .finally(() => setIsLoadingDraft(false))
+  }, [editId])
 
   const totalSteps = 5
   const stepTitles = ["Basic Info", "Personality", "Capabilities", "Rules & Visibility", "Launch"]
@@ -2236,6 +2340,17 @@ export default function CreateCharacterPage() {
     router.push("/my-characters")
   }
 
+  if (isLoadingDraft) {
+    return (
+      <div className="min-h-screen bg-background flex items-center justify-center">
+        <div className="flex flex-col items-center gap-3">
+          <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
+          <p className="text-sm text-muted-foreground">Loading character...</p>
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div className="min-h-screen bg-background">
       <WizardHeader
@@ -2244,6 +2359,8 @@ export default function CreateCharacterPage() {
         title={stepTitles[step - 1] ?? ""}
         onBack={handleBack}
         isSaving={isSaving}
+        canNavigate={!!draftId}
+        onStepClick={(s) => setStep(s)}
       />
 
       {step === 1 && (

@@ -2,11 +2,34 @@
 
 import { type ReactNode } from 'react';
 import { TelegramProvider, AuthProvider } from '@/lib/telegram';
+import { useAuth } from '@/lib/telegram/auth';
 import { AuthBoundary } from '@/components/auth';
 import { SessionActivityTracker } from '@/components/session';
+import { LoginScreen } from '@/components/login-screen';
 
 interface ProvidersProps {
   children: ReactNode;
+}
+
+function AuthGate({ children }: { children: ReactNode }) {
+  const { isAuthenticated, isLoading, login, error } = useAuth();
+
+  if (isLoading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-background">
+        <div className="flex flex-col items-center gap-3">
+          <div className="h-8 w-8 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+          <p className="text-sm text-muted-foreground">Loading...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!isAuthenticated) {
+    return <LoginScreen onLogin={login} error={error} />;
+  }
+
+  return <>{children}</>;
 }
 
 export function Providers({ children }: ProvidersProps) {
@@ -14,8 +37,10 @@ export function Providers({ children }: ProvidersProps) {
     <TelegramProvider debug={process.env.NODE_ENV === 'development'}>
       <AuthProvider autoLogin={true}>
         <AuthBoundary>
-          <SessionActivityTracker />
-          {children}
+          <AuthGate>
+            <SessionActivityTracker />
+            {children}
+          </AuthGate>
         </AuthBoundary>
       </AuthProvider>
     </TelegramProvider>

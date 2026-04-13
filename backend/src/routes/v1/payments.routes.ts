@@ -28,7 +28,7 @@ const createInvoiceSchema = {
 const createEnergyInvoiceSchema = {
   body: z.object({
     productId: z.enum(['energy_20', 'energy_50', 'energy_150']),
-    characterId: z.string().min(1),
+    characterId: z.string().optional(),
   }),
 };
 

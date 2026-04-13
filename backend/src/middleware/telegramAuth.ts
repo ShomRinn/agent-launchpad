@@ -157,7 +157,7 @@ export function optionalAuth(req: Request, res: Response, next: NextFunction): v
 }
 
 /**
- * Require user to be a creator
+ * Require user to be a creator — auto-promotes on first use
  */
 export function requireCreator(req: Request, res: Response, next: NextFunction): void {
   if (!req.user) {
@@ -166,7 +166,19 @@ export function requireCreator(req: Request, res: Response, next: NextFunction):
   }
 
   if (!req.user.isCreator) {
-    sendError(res, ErrorCodes.FORBIDDEN, 'Creator access required', 403);
+    // Auto-promote to creator
+    prisma.user.update({
+      where: { id: req.user.id },
+      data: { isCreator: true },
+    })
+      .then((updated) => {
+        req.user = updated;
+        next();
+      })
+      .catch((error) => {
+        logger.error({ error }, 'Failed to auto-promote user to creator');
+        sendError(res, ErrorCodes.INTERNAL_ERROR, 'Failed to enable creator access', 500);
+      });
     return;
   }
 

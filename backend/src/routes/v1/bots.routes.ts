@@ -292,11 +292,6 @@ router.get(
   authenticateJwt,
   async (req: Request, res: Response) => {
     try {
-      if (!req.user!.isCreator) {
-        sendError(res, ErrorCodes.FORBIDDEN, 'Creator access required', 403);
-        return;
-      }
-
       const fleet = await botRunner.getFleetStatus();
       const runnerStats = botRunner.getStats();
 

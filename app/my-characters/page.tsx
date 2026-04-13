@@ -158,7 +158,7 @@ const CharacterCard = memo(function CharacterCard({ character }: { character: My
                 <span>Pending moderation review</span>
               </div>
             ) : displayStatus === "draft" ? (
-              <Link href="/create" className="text-xs text-primary hover:underline">
+              <Link href={`/create?edit=${character.id}`} className="text-xs text-primary hover:underline">
                 Continue editing
               </Link>
             ) : (
@@ -302,7 +302,7 @@ const CreatorTips = memo(function CreatorTips() {
 export default function MyCharactersPage() {
   const { user } = useAuth()
   const { data, isLoading } = useSWR(
-    user?.isCreator ? '/characters/my' : null,
+    user ? '/characters/my' : null,
     fetchMyCharacters,
     { revalidateOnFocus: true },
   )

@@ -66,8 +66,8 @@ export function ProtectedRoute({
     );
   }
 
-  // Check role requirements
-  if (requireCreator && !user.isCreator) {
+  // Check role requirements (creator check removed — all users can create)
+  if (false) {
     return (
       <>
         {unauthorizedFallback ?? (

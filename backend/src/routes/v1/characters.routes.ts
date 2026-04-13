@@ -526,8 +526,8 @@ router.get('/:id', optionalAuth, async (req: Request<{ id: string }>, res: Respo
       return;
     }
 
-    // Check adult content
-    if (character.isAdult && !req.user?.isAdultEnabled) {
+    // Check adult content (owners can always access their own characters)
+    if (character.isAdult && !isOwner && !req.user?.isAdultEnabled) {
       sendError(res, ErrorCodes.FORBIDDEN, 'Adult content access not enabled', 403);
       return;
     }
@@ -567,6 +567,7 @@ router.get('/:id', optionalAuth, async (req: Request<{ id: string }>, res: Respo
         hasVoice: character.hasVoice,
         hasPhoto: character.hasPhoto,
         accessLevel: character.accessLevel,
+        visibility: character.visibility,
         status: character.status,
         avgRating: character.avgRating,
         reviewCount: character.reviewCount,
@@ -576,6 +577,16 @@ router.get('/:id', optionalAuth, async (req: Request<{ id: string }>, res: Respo
         publishedAt: character.publishedAt,
         botStatus: character.botInstance?.status ?? 'OFFLINE',
         isFavorited,
+        // Include editable fields for the owner
+        ...(isOwner ? {
+          systemPrompt: character.systemPrompt,
+          creativity: character.creativity,
+          personalityTags: character.personalityTags,
+          voiceStyle: character.voiceStyle,
+          artStyle: character.artStyle,
+          topicsToAvoid: character.topicsToAvoid,
+          hasBotToken: !!character.botToken,
+        } : {}),
       },
     });
   } catch (error) {
@@ -660,8 +671,9 @@ router.put(
         ...(statusOverride ? { notice: 'Character reverted to draft due to critical field changes. Please re-publish.' } : {}),
       });
     } catch (error) {
-      logger.error({ error }, 'Failed to update character');
-      sendError(res, ErrorCodes.INTERNAL_ERROR, 'Failed to update character', 500);
+      const errMsg = error instanceof Error ? error.message : String(error);
+      logger.error({ error, message: errMsg }, 'Failed to update character');
+      sendError(res, ErrorCodes.INTERNAL_ERROR, `Failed to update character: ${errMsg}`, 500);
     }
   }
 );

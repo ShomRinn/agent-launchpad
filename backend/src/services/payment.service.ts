@@ -136,9 +136,6 @@ class PaymentService {
     }
 
     if (product.type === 'energy') {
-      if (!characterId) {
-        throw new PaymentError('characterId is required for energy purchases', 'MISSING_CHARACTER');
-      }
       return this.createEnergyInvoice(userId, productId, characterId);
     }
 
@@ -155,23 +152,29 @@ class PaymentService {
   async createEnergyInvoice(
     userId: string,
     productId: string,
-    characterId: string,
+    characterId?: string,
   ): Promise<{ invoiceLink: string; transactionId: string; expiresAt: string }> {
     const product = ENERGY_PRODUCTS.find((p) => p.id === productId);
     if (!product) {
       throw new PaymentError('Invalid energy product', 'INVALID_PRODUCT');
     }
 
-    // Verify character exists
-    const character = await prisma.character.findUnique({
-      where: { id: characterId },
-      select: { id: true, name: true, avatarUrl: true },
-    });
-    if (!character) {
-      throw new PaymentError('Character not found', 'CHARACTER_NOT_FOUND');
+    // Verify character exists if provided
+    let characterName: string | undefined;
+    let characterAvatar: string | null | undefined;
+    if (characterId) {
+      const character = await prisma.character.findUnique({
+        where: { id: characterId },
+        select: { id: true, name: true, avatarUrl: true },
+      });
+      if (!character) {
+        throw new PaymentError('Character not found', 'CHARACTER_NOT_FOUND');
+      }
+      characterName = character.name;
+      characterAvatar = character.avatarUrl;
     }
 
-    // Expire stale pending invoices for this user+character
+    // Expire stale pending invoices for this user
     await this.expireStalePendingTransactions(userId);
 
     const expiresAt = new Date(Date.now() + PaymentService.INVOICE_TTL_MS);
@@ -184,11 +187,11 @@ class PaymentService {
         status: 'PENDING',
         starsAmount: product.starsPrice,
         energyAmount: product.energyAmount,
-        characterId,
+        ...(characterId ? { characterId } : {}),
         invoicePayload: this.buildPayload('energy', {
           productId: product.id,
           userId,
-          characterId,
+          ...(characterId ? { characterId } : {}),
         }),
         metadata: { expiresAt: expiresAt.toISOString() },
       },
@@ -198,11 +201,11 @@ class PaymentService {
     let invoiceLink: string;
     try {
       invoiceLink = await createInvoiceLink(env.TELEGRAM_BOT_TOKEN, {
-        title: `${product.label} — ${character.name}`,
+        title: characterName ? `${product.label} — ${characterName}` : product.label,
         description: product.description,
         payload: transaction.invoicePayload!,
         prices: [{ label: product.label, amount: product.starsPrice }],
-        photo_url: character.avatarUrl ?? undefined,
+        photo_url: characterAvatar ?? undefined,
       });
     } catch (error) {
       // Mark the transaction as failed so it doesn't linger
@@ -626,7 +629,7 @@ class PaymentService {
     const productId = parsed.data.productId;
     const product = ENERGY_PRODUCTS.find((p) => p.id === productId);
 
-    if (!product || !characterId) {
+    if (!product) {
       logger.error({ chargeId, parsed }, 'Invalid energy payment payload');
       return;
     }
@@ -642,7 +645,7 @@ class PaymentService {
         status: 'COMPLETED',
         starsAmount: payment.total_amount,
         energyAmount: product.energyAmount,
-        characterId,
+        ...(characterId ? { characterId } : {}),
         completedAt: new Date(),
       },
       update: {
@@ -652,32 +655,40 @@ class PaymentService {
       },
     });
 
-    // Credit the energy
-    await energyService.addCharacterEnergy(
-      userId,
-      characterId,
-      product.energyAmount,
-      chargeId,
-    );
+    // Credit the energy — per-character if characterId provided, otherwise global bonus
+    if (characterId) {
+      await energyService.addCharacterEnergy(
+        userId,
+        characterId,
+        product.energyAmount,
+        chargeId,
+      );
 
-    // Update character revenue stats
-    await prisma.character.update({
-      where: { id: characterId },
-      data: { totalRevenue: { increment: payment.total_amount } },
-    }).catch((err) => logger.error({ err, characterId }, 'Failed to update character revenue'));
+      // Update character revenue stats
+      await prisma.character.update({
+        where: { id: characterId },
+        data: { totalRevenue: { increment: payment.total_amount } },
+      }).catch((err) => logger.error({ err, characterId }, 'Failed to update character revenue'));
 
-    // Track payment event in analytics
-    analyticsService.trackPaymentEvent(characterId, userId, 'energy', payment.total_amount).catch(() => {});
+      // Track payment event in analytics
+      analyticsService.trackPaymentEvent(characterId, userId, 'energy', payment.total_amount).catch(() => {});
+    } else {
+      await energyService.addBonusEnergy(userId, product.energyAmount);
+    }
 
     // Send confirmation to user
-    const character = await prisma.character.findUnique({
-      where: { id: characterId },
-      select: { name: true },
-    });
+    let characterName = 'all characters';
+    if (characterId) {
+      const character = await prisma.character.findUnique({
+        where: { id: characterId },
+        select: { name: true },
+      });
+      characterName = character?.name ?? 'your character';
+    }
     await this.sendPaymentConfirmation(telegramUserId, 'energy', {
       energy: product.energyAmount,
       stars: payment.total_amount,
-      characterName: character?.name ?? 'your character',
+      characterName,
     });
 
     logger.info(

@@ -20,11 +20,8 @@ function handleRevenueError(res: Response, error: unknown): void {
   sendError(res, ErrorCodes.INTERNAL_ERROR, 'An unexpected error occurred', 500);
 }
 
-function requireCreator(req: Request, res: Response): boolean {
-  if (!req.user?.isCreator) {
-    sendError(res, 'NOT_CREATOR', 'Creator account required', 403);
-    return false;
-  }
+function requireCreator(_req: Request, _res: Response): boolean {
+  // All authenticated users can be creators
   return true;
 }
 

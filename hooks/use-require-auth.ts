@@ -43,10 +43,7 @@ export function useRequireAuth(options: UseRequireAuthOptions = {}): UseRequireA
   let unauthorizedReason: string | null = null;
 
   if (isAuthorized && user) {
-    if (requireCreator && !user.isCreator) {
-      isAuthorized = false;
-      unauthorizedReason = 'Creator status required';
-    } else if (requireVerifiedCreator && !user.creatorVerified) {
+    if (requireVerifiedCreator && !user.creatorVerified) {
       isAuthorized = false;
       unauthorizedReason = 'Verified creator status required';
     } else if (requirePlus && !user.isPlus) {

@@ -189,11 +189,6 @@ router.get('/analytics/top', optionalAuth, async (req: Request, res: Response) =
  */
 router.get('/analytics/creator', authenticateJwt, async (req: Request, res: Response) => {
   try {
-    if (!req.user!.isCreator) {
-      sendError(res, ErrorCodes.FORBIDDEN, 'Creator access required', 403);
-      return;
-    }
-
     const range = String(req.query.range ?? '30d');
     const daysMap: Record<string, number> = { '7d': 7, '30d': 30, '90d': 90 };
     const days = daysMap[range] ?? 30;

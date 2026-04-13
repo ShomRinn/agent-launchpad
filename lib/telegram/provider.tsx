@@ -116,11 +116,43 @@ export function TelegramProvider({
         setPlatform(launchParams.tgWebAppPlatform || 'unknown');
         setVersion(launchParams.tgWebAppVersion || '0.0');
 
-        // Get init data
-        if (initData.raw()) {
-          setRawInitData(initData.raw() || null);
+        // Get init data — try SDK first, fall back to manual hash parsing
+        let rawInitDataStr = initData.raw() || null;
 
-          const userData = initData.user();
+        if (!rawInitDataStr) {
+          // SDK failed to parse initData — extract from URL hash manually
+          try {
+            const hashParams = new URLSearchParams(window.location.hash.slice(1));
+            const fromHash = hashParams.get('tgWebAppData');
+            if (fromHash) {
+              rawInitDataStr = fromHash;
+              if (debug) {
+                console.log('[Telegram] Recovered initData from hash (SDK missed it)');
+              }
+            }
+          } catch (e) {
+            console.warn('[Telegram] Hash parsing failed:', e);
+          }
+        }
+
+        if (rawInitDataStr) {
+          setRawInitData(rawInitDataStr);
+
+          // Try SDK user first, fall back to manual parsing
+          let userData = initData.user?.() || null;
+
+          if (!userData) {
+            try {
+              const dataParams = new URLSearchParams(rawInitDataStr);
+              const userJson = dataParams.get('user');
+              if (userJson) {
+                userData = JSON.parse(decodeURIComponent(userJson));
+              }
+            } catch (e) {
+              console.warn('[Telegram] Manual user parsing failed:', e);
+            }
+          }
+
           if (userData) {
             setUser({
               id: userData.id,
@@ -136,10 +168,10 @@ export function TelegramProvider({
 
           setInitDataUnsafe({
             user: userData,
-            queryId: initData.queryId(),
-            authDate: initData.authDate(),
-            hash: initData.hash(),
-            startParam: initData.startParam(),
+            queryId: initData.queryId?.() ?? null,
+            authDate: initData.authDate?.() ?? null,
+            hash: initData.hash?.() ?? null,
+            startParam: initData.startParam?.() ?? null,
           });
         }
 
@@ -202,6 +234,38 @@ export function TelegramProvider({
         };
       } catch (error) {
         console.error('[Telegram] Failed to initialize SDK:', error);
+
+        // Try to extract initData from URL even if SDK init failed
+        try {
+          const hashParams = new URLSearchParams(
+            window.location.hash.slice(1) // remove leading '#'
+          );
+          const rawData = hashParams.get('tgWebAppData');
+          if (rawData) {
+            setRawInitData(rawData);
+
+            // Try to parse user from initData
+            const dataParams = new URLSearchParams(rawData);
+            const userJson = dataParams.get('user');
+            if (userJson) {
+              const userData = JSON.parse(decodeURIComponent(userJson));
+              setUser({
+                id: userData.id,
+                firstName: userData.first_name,
+                lastName: userData.last_name,
+                username: userData.username,
+                languageCode: userData.language_code,
+                isPremium: userData.is_premium,
+                photoUrl: userData.photo_url,
+                allowsWriteToPm: userData.allows_write_to_pm,
+              });
+            }
+            console.log('[Telegram] Recovered initData from URL after SDK failure');
+          }
+        } catch (e) {
+          console.warn('[Telegram] Could not recover initData from URL:', e);
+        }
+
         // Still mark as ready for development outside Telegram
         setIsReady(true);
       }

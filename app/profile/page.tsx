@@ -406,7 +406,7 @@ const SettingsSection = memo(function SettingsSection() {
 // MAIN PAGE
 // ============================================================================
 export default function ProfilePage() {
-  const { user, logout } = useAuth()
+  const { user } = useAuth()
   const { products } = usePaymentProducts()
   const { status: plusStatus } = usePlusStatus()
   const { purchase, isPurchasing } = usePurchase()
@@ -439,10 +439,6 @@ export default function ProfilePage() {
     // Energy packs are global bonus — no characterId needed for profile purchase
     await purchase(productId)
   }, [purchase])
-
-  const handleLogout = useCallback(async () => {
-    await logout()
-  }, [logout])
 
   return (
     <div className="min-h-screen bg-background pb-24">
@@ -516,13 +512,6 @@ export default function ProfilePage() {
         {/* Settings */}
         <SettingsSection />
 
-        {/* Sign Out */}
-        <button
-          onClick={handleLogout}
-          className="w-full py-3 rounded-xl border border-destructive/50 text-destructive text-sm font-medium hover:bg-destructive/10 transition-colors"
-        >
-          Sign Out
-        </button>
       </div>
 
       <BottomNav active="profile" />

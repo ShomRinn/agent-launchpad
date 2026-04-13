@@ -466,12 +466,12 @@ export default function EarningsPage() {
     }
   }, [requestWithdrawal])
 
-  if (!user?.isCreator) {
+  if (!user) {
     return (
       <div className="min-h-screen bg-background flex items-center justify-center">
         <div className="text-center px-6">
           <AlertCircle className="w-12 h-12 text-muted-foreground mx-auto mb-3" />
-          <p className="text-muted-foreground mb-3">Creator account required</p>
+          <p className="text-muted-foreground mb-3">Please sign in to continue</p>
           <Link href="/profile" className="text-primary text-sm hover:underline">
             Go to Profile
           </Link>
