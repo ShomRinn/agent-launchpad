@@ -2,7 +2,7 @@ import { prisma } from '../utils/db.js';
 import { redis } from '../utils/redis.js';
 import { CacheKeys, CacheTTL } from './cache/keys.js';
 import { createChildLogger } from '../utils/logger.js';
-import type { User, Prisma } from '@prisma/client';
+import type { User } from '@prisma/client';
 
 const logger = createChildLogger('user-service');
 

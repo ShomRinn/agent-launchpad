@@ -2,7 +2,7 @@ import { prisma } from '../utils/db.js';
 import { energyCache } from './cache/energy.cache.js';
 import { redis } from '../utils/redis.js';
 import { CacheKeys, CacheTTL } from './cache/keys.js';
-import { userService, DAILY_FREE_ENERGY, PLUS_DAILY_ENERGY } from './user.service.js';
+import { userService } from './user.service.js';
 import { createChildLogger } from '../utils/logger.js';
 import type { UserCharacterEnergy } from '@prisma/client';
 

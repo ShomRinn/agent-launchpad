@@ -238,7 +238,6 @@ class AuthService {
    * Get all active sessions for user
    */
   async getUserSessions(userId: string): Promise<(SessionData & { id: string })[]> {
-    const sessions = await sessionService.getUserSessions(userId);
     const userSessionKey = CacheKeys.session(userId);
     const tokens = await redis.smembers(userSessionKey);
 
@@ -304,16 +303,11 @@ class AuthService {
    * Update session when user status changes (e.g., becomes Plus)
    */
   async syncUserSessionStatus(userId: string, updates: { isPlus?: boolean; isCreator?: boolean }): Promise<void> {
-    const sessions = await sessionService.getUserSessions(userId);
+    const userSessionKey = CacheKeys.session(userId);
+    const tokens = await redis.smembers(userSessionKey);
 
-    for (const session of sessions) {
-      // Get the session token from the user's session set
-      const userSessionKey = CacheKeys.session(userId);
-      const tokens = await redis.smembers(userSessionKey);
-
-      for (const token of tokens) {
-        await sessionService.updateSession(token, updates);
-      }
+    for (const token of tokens) {
+      await sessionService.updateSession(token, updates);
     }
   }
 

@@ -7,7 +7,6 @@ import {
   sendVoice,
   answerCallbackQuery,
   editMessageText,
-  editMessageReplyMarkup,
   type TgUpdate,
   type TgMessage,
   type TgCallbackQuery,
@@ -70,8 +69,6 @@ class MessageHandlerService {
    * Process an incoming Telegram webhook update.
    */
   async handleUpdate(characterId: string, update: TgUpdate): Promise<void> {
-    const startTime = Date.now();
-
     try {
       // Payment updates — forward to payment service
       if (update.pre_checkout_query) {
@@ -878,7 +875,7 @@ class MessageHandlerService {
    */
   private buildMenuKeyboard(
     characterId: string,
-    characterName: string,
+    _characterName: string,
   ): Record<string, unknown> {
     const baseUrl = env.TELEGRAM_MINI_APP_URL || 'http://localhost:3000';
     const profileUrl = `${baseUrl.replace(/\/$/, '')}/characters/${characterId}`;

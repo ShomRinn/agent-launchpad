@@ -110,7 +110,7 @@ export function refreshToken(oldToken: string): string | null {
   }
 
   // Remove timing claims
-  const { iat: _iat, exp: _exp, ...cleanPayload } = payload;
+  const { iat, exp, ...cleanPayload } = payload;
 
   return generateToken(cleanPayload);
 }

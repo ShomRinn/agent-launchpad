@@ -15,7 +15,7 @@ import { botCache } from './cache/bot.cache.js';
 import { characterCache } from './cache/character.cache.js';
 import { env } from '../config/index.js';
 import { createChildLogger } from '../utils/logger.js';
-import type { BotInstance, Character, BotStatus } from '@prisma/client';
+import type { BotInstance, BotStatus } from '@prisma/client';
 
 const logger = createChildLogger('bot-service');
 

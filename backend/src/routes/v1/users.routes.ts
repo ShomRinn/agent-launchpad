@@ -26,10 +26,10 @@ const becomeCreatorSchema = z.object({
   bio: z.string().min(10).max(500),
 });
 
-const paginationSchema = z.object({
-  page: z.coerce.number().min(1).default(1),
-  limit: z.coerce.number().min(1).max(100).default(20),
-});
+type PaginationQuery = {
+  page?: number;
+  limit?: number;
+};
 
 /**
  * GET /api/v1/users/me/profile
@@ -297,7 +297,7 @@ router.get('/me/favorites', async (req: Request, res: Response) => {
       return;
     }
 
-    const query = req.query as unknown as z.infer<typeof paginationSchema>;
+    const query = req.query as unknown as PaginationQuery;
     const page = query.page ?? 1;
     const limit = query.limit ?? 20;
 
@@ -325,7 +325,7 @@ router.get('/me/transactions', async (req: Request, res: Response) => {
       return;
     }
 
-    const query = req.query as unknown as z.infer<typeof paginationSchema>;
+    const query = req.query as unknown as PaginationQuery;
     const page = query.page ?? 1;
     const limit = query.limit ?? 20;
     const skip = (page - 1) * limit;

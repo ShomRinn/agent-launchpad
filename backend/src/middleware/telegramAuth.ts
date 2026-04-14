@@ -4,13 +4,13 @@ import { verifyToken, type JwtPayload } from '../utils/jwt.js';
 import { sendError, ErrorCodes } from '../utils/response.js';
 import { createChildLogger } from '../utils/logger.js';
 import { prisma } from '../utils/db.js';
-import { sessionService } from '../services/cache/session.service.js';
 import type { User } from '@prisma/client';
 
 const logger = createChildLogger('telegram-auth');
 
 // Extend Express Request type
 declare global {
+  // eslint-disable-next-line @typescript-eslint/no-namespace
   namespace Express {
     interface Request {
       user?: User;

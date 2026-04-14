@@ -1,5 +1,5 @@
 import { PrismaClient } from '@prisma/client';
-import { env, isDev } from '../config/index.js';
+import { isDev } from '../config/index.js';
 import { logger } from './logger.js';
 
 const globalForPrisma = globalThis as unknown as {

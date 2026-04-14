@@ -6,7 +6,6 @@ import { validate } from '../../middleware/validate.js';
 import { authenticateJwt } from '../../middleware/telegramAuth.js';
 import { redisAuthRateLimiter } from '../../middleware/rateLimit.js';
 import { createChildLogger } from '../../utils/logger.js';
-import { isDev } from '../../config/index.js';
 
 const logger = createChildLogger('auth-routes');
 const router: IRouter = Router();
@@ -14,12 +13,6 @@ const router: IRouter = Router();
 // Validation schemas
 const loginSchema = z.object({
   initData: z.string().min(1, 'initData is required'),
-});
-
-const deviceInfoSchema = z.object({
-  platform: z.string().optional(),
-  version: z.string().optional(),
-  userAgent: z.string().optional(),
 });
 
 /**
@@ -335,7 +328,7 @@ router.post('/verify', authenticateJwt, async (req: Request, res: Response) => {
         isCreator: req.user.isCreator,
       },
     });
-  } catch (error) {
+  } catch {
     sendError(res, ErrorCodes.UNAUTHORIZED, 'Invalid token', 401);
   }
 });

@@ -1,9 +1,5 @@
 import crypto from 'crypto';
 import { env } from '../config/index.js';
-import { createChildLogger } from './logger.js';
-
-const logger = createChildLogger('encryption');
-
 const ALGORITHM = 'aes-256-gcm';
 const IV_LENGTH = 12;
 const AUTH_TAG_LENGTH = 16;

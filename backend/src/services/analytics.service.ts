@@ -2,7 +2,7 @@ import { prisma } from '../utils/db.js';
 import { redis } from '../utils/redis.js';
 import { env } from '../config/index.js';
 import { createChildLogger } from '../utils/logger.js';
-import { CacheKeys, CacheTTL } from './cache/keys.js';
+import { CacheTTL } from './cache/keys.js';
 
 const logger = createChildLogger('analytics-service');
 

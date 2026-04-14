@@ -1,7 +1,7 @@
 import { Router, type IRouter, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { prisma } from '../../utils/db.js';
-import { sendSuccess, sendError, sendPaginated, ErrorCodes } from '../../utils/response.js';
+import { sendSuccess, sendError, ErrorCodes } from '../../utils/response.js';
 import { validate } from '../../middleware/validate.js';
 import { authenticateJwt, optionalAuth } from '../../middleware/telegramAuth.js';
 import { createChildLogger } from '../../utils/logger.js';

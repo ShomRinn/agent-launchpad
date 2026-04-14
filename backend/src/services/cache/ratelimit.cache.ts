@@ -1,5 +1,5 @@
 import { redis } from '../../utils/redis.js';
-import { CacheKeys, CacheTTL } from './keys.js';
+import { CacheKeys } from './keys.js';
 import { createChildLogger } from '../../utils/logger.js';
 
 const logger = createChildLogger('ratelimit-cache');

@@ -11,7 +11,6 @@ import { botCache } from './cache/bot.cache.js';
 import { pubsub } from './cache/pubsub.service.js';
 import { env } from '../config/index.js';
 import { createChildLogger } from '../utils/logger.js';
-import { analyticsService } from './analytics.service.js';
 import { sendMessage } from '../utils/telegram-bot.js';
 import type { BotStatus } from '@prisma/client';
 

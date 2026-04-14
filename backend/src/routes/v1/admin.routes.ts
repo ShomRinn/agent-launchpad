@@ -1,8 +1,6 @@
 import { Router, type IRouter, type Request, type Response, type NextFunction } from 'express';
-import { z } from 'zod';
 import { prisma } from '../../utils/db.js';
 import { sendSuccess, sendError, ErrorCodes } from '../../utils/response.js';
-import { validate } from '../../middleware/validate.js';
 import { authenticateJwt } from '../../middleware/telegramAuth.js';
 import { analyticsService } from '../../services/analytics.service.js';
 import { botRunner } from '../../services/bot-runner.service.js';

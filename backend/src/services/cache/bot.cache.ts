@@ -216,8 +216,6 @@ class BotCacheService {
     starting: number;
     error: number;
   }> {
-    const activeBots = await this.getActiveBots();
-
     const summary = {
       total: 0,
       online: 0,

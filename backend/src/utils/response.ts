@@ -33,7 +33,7 @@ export function sendPaginated<T>(
 ): void {
   const hasMore = meta.page
     ? meta.page * meta.limit < meta.total
-    : meta.nextCursor != null;
+    : meta.nextCursor !== null;
 
   const response: ApiResponse<T[]> = {
     success: true,

@@ -1,8 +1,5 @@
 import { prisma } from '../utils/db.js';
-import { createChildLogger } from '../utils/logger.js';
 import type { Genre } from '@prisma/client';
-
-const logger = createChildLogger('character-validation');
 
 // ============================================================================
 // TYPES

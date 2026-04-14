@@ -1,7 +1,7 @@
 import { redis } from '../../utils/redis.js';
 import { CacheKeys, CacheTTL } from './keys.js';
 import { createChildLogger } from '../../utils/logger.js';
-import type { Character, CharacterStatus, AccessLevel, Genre } from '@prisma/client';
+import type { CharacterStatus, AccessLevel, Genre } from '@prisma/client';
 
 const logger = createChildLogger('character-cache');
 

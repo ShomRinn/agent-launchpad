@@ -2,7 +2,7 @@ import { S3Client, PutObjectCommand, DeleteObjectCommand } from '@aws-sdk/client
 import fs from 'fs/promises';
 import path from 'path';
 import crypto from 'crypto';
-import { env, isDev } from '../config/index.js';
+import { env } from '../config/index.js';
 import { createChildLogger } from './logger.js';
 
 const logger = createChildLogger('storage');
@@ -79,7 +79,7 @@ export async function uploadFile(
   }
 
   // Local fallback for development
-  const dir = await ensureLocalDir(path.dirname(key));
+  await ensureLocalDir(path.dirname(key));
   const filePath = path.join(LOCAL_UPLOAD_DIR, key);
   await fs.writeFile(filePath, buffer);
   logger.debug({ key, filePath }, 'File saved locally');

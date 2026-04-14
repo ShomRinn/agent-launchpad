@@ -491,7 +491,7 @@ class LLMService {
     return this.providers.filter((p) => p.enabled);
   }
 
-  private fallbackResponse(request: LLMRequest): LLMResponse {
+  private fallbackResponse(_request: LLMRequest): LLMResponse {
     return {
       text: this.fallbackText(),
       inputTokens: 0,
