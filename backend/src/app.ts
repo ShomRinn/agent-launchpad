@@ -15,7 +15,7 @@ import {
 import routes from './routes/index.js';
 
 // Enable JSON.stringify for BigInt values (Prisma returns BigInt for Int8/BigInt columns)
-(BigInt.prototype as unknown as { toJSON: () => string }).toJSON = function () {
+(BigInt.prototype as unknown as { toJSON: () => string }).toJSON = function (): string {
   return this.toString();
 };
 

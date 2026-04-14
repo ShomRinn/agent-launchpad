@@ -569,7 +569,14 @@ class UserService {
   /**
    * Get user's favorite characters
    */
-  async getUserFavorites(userId: string, page: number = 1, limit: number = 20) {
+  async getUserFavorites(userId: string, page: number = 1, limit: number = 20): Promise<{
+    favorites: Array<{
+      id: string; name: string; tagline: string; avatarUrl: string | null;
+      gradientIndex: number; creatorUsername: string | null; genres: string[];
+      hasVoice: boolean; hasPhoto: boolean; avgRating: number; favoritedAt: Date;
+    }>;
+    total: number; page: number; limit: number; totalPages: number;
+  }> {
     const skip = (page - 1) * limit;
 
     const [favorites, total] = await Promise.all([

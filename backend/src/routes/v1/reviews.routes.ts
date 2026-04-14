@@ -56,7 +56,16 @@ function formatReview(review: {
   updatedAt: Date;
   user: { id: string; username: string | null; firstName: string; avatarUrl: string | null };
   votes?: { isHelpful: boolean }[];
-}) {
+}): {
+  id: string;
+  rating: number;
+  text: string | null;
+  helpfulCount: number;
+  createdAt: Date;
+  updatedAt: Date;
+  user: { id: string; username: string | null; firstName: string; avatarUrl: string | null };
+  userVote: boolean | null;
+} {
   return {
     id: review.id,
     rating: review.rating,

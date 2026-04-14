@@ -6,11 +6,11 @@ const redisLogger = logger.child({ module: 'redis' });
 
 export const redis = new Redis(env.REDIS_URL, {
   maxRetriesPerRequest: 3,
-  retryStrategy(times) {
+  retryStrategy(times): number {
     const delay = Math.min(times * 50, 2000);
     return delay;
   },
-  reconnectOnError(err) {
+  reconnectOnError(err): boolean {
     const targetError = 'READONLY';
     if (err.message.includes(targetError)) {
       return true;

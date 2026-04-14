@@ -39,11 +39,8 @@ RUN addgroup -g 1001 -S nodejs && \
 COPY package.json pnpm-lock.yaml* ./
 COPY prisma ./prisma/
 
-# Install production dependencies only
+# Install production dependencies only (Prisma client is generated via postinstall)
 RUN pnpm install --prod --frozen-lockfile
-
-# Generate Prisma client
-RUN pnpm db:generate
 
 # Copy built files from builder
 COPY --from=builder /app/dist ./dist

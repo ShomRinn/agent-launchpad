@@ -59,7 +59,7 @@ class PubSubService {
     // Create separate connections for pub/sub
     publisher = new Redis(env.REDIS_URL, {
       maxRetriesPerRequest: 3,
-      retryStrategy(times) {
+      retryStrategy(times): number {
         const delay = Math.min(times * 50, 2000);
         return delay;
       },
@@ -67,7 +67,7 @@ class PubSubService {
 
     subscriber = new Redis(env.REDIS_URL, {
       maxRetriesPerRequest: 3,
-      retryStrategy(times) {
+      retryStrategy(times): number {
         const delay = Math.min(times * 50, 2000);
         return delay;
       },

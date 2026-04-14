@@ -70,25 +70,25 @@ function monthStr(d: Date): string {
 }
 
 const AnalyticsKeys = {
-  views: (characterId: string, date: string) => `analytics:views:${characterId}:${date}`,
-  viewsHLL: (characterId: string, date: string) => `analytics:viewers:${characterId}:${date}`,
-  messagesCounter: (characterId: string, date: string) => `analytics:msgs:${characterId}:${date}`,
-  activeUsersHLL: (characterId: string, date: string) => `analytics:active:${characterId}:${date}`,
-  platformActiveHLL: (date: string) => `analytics:platform:active:${date}`,
-  featureUsage: (feature: string, date: string) => `analytics:feature:${feature}:${date}`,
-  errorCount: (characterId: string, date: string) => `analytics:errors:${characterId}:${date}`,
-  paymentCount: (characterId: string, date: string) => `analytics:payments:${characterId}:${date}`,
-  paymentStars: (characterId: string, date: string) => `analytics:paymentstars:${characterId}:${date}`,
-  botStarts: (characterId: string, date: string) => `analytics:starts:${characterId}:${date}`,
-  sessionStart: (characterId: string, userId: string) => `analytics:session:${characterId}:${userId}`,
-  sessionDurations: (characterId: string, date: string) => `analytics:sessiondur:${characterId}:${date}`,
+  views: (characterId: string, date: string): string => `analytics:views:${characterId}:${date}`,
+  viewsHLL: (characterId: string, date: string): string => `analytics:viewers:${characterId}:${date}`,
+  messagesCounter: (characterId: string, date: string): string => `analytics:msgs:${characterId}:${date}`,
+  activeUsersHLL: (characterId: string, date: string): string => `analytics:active:${characterId}:${date}`,
+  platformActiveHLL: (date: string): string => `analytics:platform:active:${date}`,
+  featureUsage: (feature: string, date: string): string => `analytics:feature:${feature}:${date}`,
+  errorCount: (characterId: string, date: string): string => `analytics:errors:${characterId}:${date}`,
+  paymentCount: (characterId: string, date: string): string => `analytics:payments:${characterId}:${date}`,
+  paymentStars: (characterId: string, date: string): string => `analytics:paymentstars:${characterId}:${date}`,
+  botStarts: (characterId: string, date: string): string => `analytics:starts:${characterId}:${date}`,
+  sessionStart: (characterId: string, userId: string): string => `analytics:session:${characterId}:${userId}`,
+  sessionDurations: (characterId: string, date: string): string => `analytics:sessiondur:${characterId}:${date}`,
   // Hourly counters
-  hourlyMessages: (characterId: string, hour: string) => `analytics:hmsg:${characterId}:${hour}`,
-  hourlyActiveHLL: (characterId: string, hour: string) => `analytics:hactive:${characterId}:${hour}`,
+  hourlyMessages: (characterId: string, hour: string): string => `analytics:hmsg:${characterId}:${hour}`,
+  hourlyActiveHLL: (characterId: string, hour: string): string => `analytics:hactive:${characterId}:${hour}`,
   // Cached aggregation results
-  cachedPlatformStats: () => 'analytics:cache:platform',
-  cachedTopCharacters: (metric: string, days: number) => `analytics:cache:top:${metric}:${days}`,
-  cachedCreatorPerf: (creatorId: string, days: number) => `analytics:cache:creator:${creatorId}:${days}`,
+  cachedPlatformStats: (): string => 'analytics:cache:platform',
+  cachedTopCharacters: (metric: string, days: number): string => `analytics:cache:top:${metric}:${days}`,
+  cachedCreatorPerf: (creatorId: string, days: number): string => `analytics:cache:creator:${creatorId}:${days}`,
 };
 
 // ============================================================================
@@ -1111,7 +1111,7 @@ class AnalyticsService {
       }),
     ]);
 
-    const sumPeriod = (records: typeof currentRecords) => {
+    const sumPeriod = (records: typeof currentRecords): { messages: number; uniqueUsers: number; revenue: number; avgSessionMins: number } => {
       const sessionDays = records.filter((r) => r.avgSessionMins > 0);
       return {
         messages: records.reduce((s, r) => s + r.messageCount, 0),
