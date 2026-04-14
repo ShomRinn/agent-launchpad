@@ -116,19 +116,28 @@ export function TelegramProvider({
         setPlatform(launchParams.tgWebAppPlatform || 'unknown');
         setVersion(launchParams.tgWebAppVersion || '0.0');
 
-        // Get init data — try SDK first, fall back to manual hash parsing
+        // Get init data — try multiple sources in order
         let rawInitDataStr = initData.raw() || null;
 
+        // Fallback 1: classic window.Telegram.WebApp.initData
         if (!rawInitDataStr) {
-          // SDK failed to parse initData — extract from URL hash manually
+          try {
+            const webApp = (window as unknown as { Telegram?: { WebApp?: { initData?: string } } }).Telegram?.WebApp;
+            if (webApp?.initData) {
+              rawInitDataStr = webApp.initData;
+              if (debug) console.log('[Telegram] Recovered initData from WebApp bridge');
+            }
+          } catch { /* ignore */ }
+        }
+
+        // Fallback 2: URL hash tgWebAppData param
+        if (!rawInitDataStr) {
           try {
             const hashParams = new URLSearchParams(window.location.hash.slice(1));
             const fromHash = hashParams.get('tgWebAppData');
             if (fromHash) {
               rawInitDataStr = fromHash;
-              if (debug) {
-                console.log('[Telegram] Recovered initData from hash (SDK missed it)');
-              }
+              if (debug) console.log('[Telegram] Recovered initData from hash');
             }
           } catch (e) {
             console.warn('[Telegram] Hash parsing failed:', e);
@@ -235,17 +244,29 @@ export function TelegramProvider({
       } catch (error) {
         console.error('[Telegram] Failed to initialize SDK:', error);
 
-        // Try to extract initData from URL even if SDK init failed
-        try {
-          const hashParams = new URLSearchParams(
-            window.location.hash.slice(1) // remove leading '#'
-          );
-          const rawData = hashParams.get('tgWebAppData');
-          if (rawData) {
-            setRawInitData(rawData);
+        // Try to extract initData even if SDK init failed
+        let recoveredData: string | null = null;
 
-            // Try to parse user from initData
-            const dataParams = new URLSearchParams(rawData);
+        // Try classic WebApp bridge first
+        try {
+          const webApp = (window as unknown as { Telegram?: { WebApp?: { initData?: string } } }).Telegram?.WebApp;
+          if (webApp?.initData) recoveredData = webApp.initData;
+        } catch { /* ignore */ }
+
+        // Then URL hash
+        if (!recoveredData) {
+          try {
+            const hashParams = new URLSearchParams(window.location.hash.slice(1));
+            recoveredData = hashParams.get('tgWebAppData');
+          } catch (e) {
+            console.warn('[Telegram] Could not recover initData from URL:', e);
+          }
+        }
+
+        if (recoveredData) {
+          setRawInitData(recoveredData);
+          try {
+            const dataParams = new URLSearchParams(recoveredData);
             const userJson = dataParams.get('user');
             if (userJson) {
               const userData = JSON.parse(decodeURIComponent(userJson));
@@ -260,10 +281,8 @@ export function TelegramProvider({
                 allowsWriteToPm: userData.allows_write_to_pm,
               });
             }
-            console.log('[Telegram] Recovered initData from URL after SDK failure');
-          }
-        } catch (e) {
-          console.warn('[Telegram] Could not recover initData from URL:', e);
+          } catch { /* ignore parse errors */ }
+          console.log('[Telegram] Recovered initData after SDK failure');
         }
 
         // Still mark as ready for development outside Telegram

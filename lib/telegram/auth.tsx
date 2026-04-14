@@ -75,6 +75,20 @@ export function AuthProvider({
         setState({ isAuthenticated: true, isLoading: false, accessToken, user, error: null });
       }
     } catch (error) {
+      // initData login failed — try cached token as fallback before showing error
+      const storedToken = localStorage.getItem(ACCESS_TOKEN_KEY);
+      if (storedToken) {
+        apiClient.setAccessToken(storedToken);
+        try {
+          const verifyRes = await apiClient.post<{ valid: boolean; user: AuthUser }>('/auth/verify');
+          if (verifyRes.data?.valid) {
+            setState({ isAuthenticated: true, isLoading: false, accessToken: storedToken, user: verifyRes.data.user, error: null });
+            return;
+          }
+        } catch { /* fall through to error */ }
+        localStorage.removeItem(ACCESS_TOKEN_KEY);
+        apiClient.setAccessToken(null);
+      }
       const message = error instanceof ApiError ? error.message : 'Login failed. Please try again.';
       setState((prev) => ({ ...prev, isLoading: false, error: message }));
     }
@@ -99,14 +113,22 @@ export function AuthProvider({
   const login = useCallback(async () => {
     if (initData) {
       await loginWithInitData(initData);
-    } else {
-      setState((prev) => ({
-        ...prev,
-        isLoading: false,
-        error: 'No Telegram init data available. Please reopen the app from Telegram.',
-      }));
+      return;
     }
-  }, [initData, loginWithInitData]);
+
+    // No initData — try cached token
+    const storedToken = localStorage.getItem(ACCESS_TOKEN_KEY);
+    if (storedToken) {
+      const valid = await verifyToken(storedToken);
+      if (valid) return;
+    }
+
+    setState((prev) => ({
+      ...prev,
+      isLoading: false,
+      error: 'Session expired. Please reopen the app from Telegram.',
+    }));
+  }, [initData, loginWithInitData, verifyToken]);
 
   // ── Auto-login: when initData arrives, login with Telegram identity ────
 
@@ -114,10 +136,8 @@ export function AuthProvider({
     if (didRun.current || !initData) return;
     didRun.current = true;
 
-    // Discard any stale token
-    localStorage.removeItem(ACCESS_TOKEN_KEY);
-    apiClient.setAccessToken(null);
-
+    // Don't clear token here — loginWithInitData will overwrite it on success,
+    // and we need the old token as fallback if login fails
     if (autoLogin) {
       loginWithInitData(initData);
     } else {
