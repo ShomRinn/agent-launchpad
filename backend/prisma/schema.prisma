@@ -108,8 +108,9 @@ model User {
   creatorBio      String?   @map("creator_bio")
 
   // Settings
-  isAdultEnabled  Boolean   @default(false) @map("is_adult_enabled")
-  isBanned        Boolean   @default(false) @map("is_banned")
+  isAdultEnabled       Boolean   @default(false) @map("is_adult_enabled")
+  notificationsEnabled Boolean   @default(true)  @map("notifications_enabled")
+  isBanned             Boolean   @default(false) @map("is_banned")
   banReason       String?   @map("ban_reason")
 
   // Timestamps

@@ -3,6 +3,7 @@
 import { useState, useMemo } from "react"
 import { useParams, useRouter } from "next/navigation"
 import Link from "next/link"
+import { useTranslation } from "@/lib/i18n"
 import {
   MessageSquare,
   Users,
@@ -65,6 +66,7 @@ function timeAgo(timestamp: string): string {
 export default function CharacterAnalyticsPage() {
   const { id } = useParams<{ id: string }>()
   const router = useRouter()
+  const { t } = useTranslation()
   const [range, setRange] = useState<TimeRange>("7d")
 
   useBackButton(() => router.push("/my-characters"))
@@ -104,9 +106,9 @@ export default function CharacterAnalyticsPage() {
     return (
       <div className="min-h-screen bg-background flex flex-col items-center justify-center p-6 text-center">
         <AlertCircle className="w-8 h-8 text-muted-foreground mb-3" />
-        <p className="text-sm text-muted-foreground">No analytics data found.</p>
+        <p className="text-sm text-muted-foreground">{t('analytics.noData')}</p>
         <Link href="/my-characters" className="text-xs text-primary mt-2 hover:underline">
-          Back to My Characters
+          {t('analytics.backToChars')}
         </Link>
       </div>
     )
@@ -124,14 +126,14 @@ export default function CharacterAnalyticsPage() {
           <div className="flex items-center gap-2">
             <div className="flex items-center gap-1 text-[10px] text-muted-foreground">
               <Activity className="w-3 h-3 text-success" />
-              Auto-refresh
+              {t('analytics.autoRefresh')}
             </div>
             <Link
               href={`/create?edit=${id}`}
               className="flex items-center gap-1 px-2.5 py-1 text-xs text-primary hover:bg-primary/10 rounded-lg transition-colors"
             >
               <Edit3 className="w-3.5 h-3.5" />
-              Edit
+              {t('analytics.edit')}
             </Link>
           </div>
         </div>
@@ -158,23 +160,23 @@ export default function CharacterAnalyticsPage() {
         {/* Real-time Stats */}
         {realtime && (
           <div className="bg-card rounded-xl p-3 border border-primary/20">
-            <div className="text-[10px] text-primary font-medium mb-2">LIVE TODAY</div>
+            <div className="text-[10px] text-primary font-medium mb-2">{t('analytics.liveToday')}</div>
             <div className="grid grid-cols-4 gap-2 text-center">
               <div>
                 <div className="text-sm font-bold">{formatNum(realtime.messagesToday)}</div>
-                <div className="text-[10px] text-muted-foreground">Msgs</div>
+                <div className="text-[10px] text-muted-foreground">{t('analytics.msgs')}</div>
               </div>
               <div>
                 <div className="text-sm font-bold">{realtime.activeUsersToday}</div>
-                <div className="text-[10px] text-muted-foreground">Active</div>
+                <div className="text-[10px] text-muted-foreground">{t('analytics.active')}</div>
               </div>
               <div>
                 <div className="text-sm font-bold">{formatNum(realtime.viewsToday)}</div>
-                <div className="text-[10px] text-muted-foreground">Views</div>
+                <div className="text-[10px] text-muted-foreground">{t('analytics.views')}</div>
               </div>
               <div>
                 <div className="text-sm font-bold">{realtime.uniqueViewersToday}</div>
-                <div className="text-[10px] text-muted-foreground">Visitors</div>
+                <div className="text-[10px] text-muted-foreground">{t('analytics.visitors')}</div>
               </div>
             </div>
           </div>
@@ -184,25 +186,25 @@ export default function CharacterAnalyticsPage() {
         <div className="grid grid-cols-2 gap-2">
           <MetricCard
             icon={<MessageSquare className="w-4 h-4" />}
-            label="Messages"
+            label={t('analytics.metricMessages')}
             value={formatNum(totals.messages)}
             change={g?.messages}
           />
           <MetricCard
             icon={<Users className="w-4 h-4" />}
-            label="Unique Users"
+            label={t('analytics.metricUniqueUsers')}
             value={formatNum(totals.uniqueUsers)}
             change={g?.uniqueUsers}
           />
           <MetricCard
             icon={<Star className="w-4 h-4" />}
-            label="Revenue"
-            value={`${formatNum(totals.revenue)} Stars`}
+            label={t('analytics.metricRevenue')}
+            value={`${formatNum(totals.revenue)} ${t('common.stars')}`}
             change={g?.revenue}
           />
           <MetricCard
             icon={<Heart className="w-4 h-4" />}
-            label="Favorites"
+            label={t('analytics.metricFavorites')}
             value={formatNum(totals.favorites)}
           />
         </div>
@@ -210,7 +212,7 @@ export default function CharacterAnalyticsPage() {
         {/* Message Trend Chart */}
         {chartData.length > 1 && (
           <div className="bg-card rounded-xl p-4 border border-border">
-            <h3 className="text-xs font-medium text-muted-foreground mb-3">Message Trend</h3>
+            <h3 className="text-xs font-medium text-muted-foreground mb-3">{t('analytics.messageTrend')}</h3>
             <div className="h-[140px]">
               <ResponsiveContainer width="100%" height="100%">
                 <AreaChart data={chartData}>
@@ -252,7 +254,7 @@ export default function CharacterAnalyticsPage() {
         {/* User Growth Chart */}
         {chartData.length > 1 && (
           <div className="bg-card rounded-xl p-4 border border-border">
-            <h3 className="text-xs font-medium text-muted-foreground mb-3">User Growth</h3>
+            <h3 className="text-xs font-medium text-muted-foreground mb-3">{t('analytics.userGrowth')}</h3>
             <div className="h-[120px]">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={chartData}>
@@ -281,7 +283,7 @@ export default function CharacterAnalyticsPage() {
         {/* Revenue Breakdown Chart */}
         {revenueChartData.length > 1 && totals.revenue > 0 && (
           <div className="bg-card rounded-xl p-4 border border-border">
-            <h3 className="text-xs font-medium text-muted-foreground mb-3">Revenue vs Costs</h3>
+            <h3 className="text-xs font-medium text-muted-foreground mb-3">{t('analytics.revenueVsCosts')}</h3>
             <div className="h-[120px]">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={revenueChartData}>
@@ -309,15 +311,15 @@ export default function CharacterAnalyticsPage() {
             <div className="flex gap-4 mt-2 text-[10px] text-muted-foreground">
               <div className="flex items-center gap-1">
                 <div className="w-2 h-2 rounded-full" style={{ background: "oklch(0.65 0.12 185)" }} />
-                Revenue
+                {t('analytics.legendRevenue')}
               </div>
               <div className="flex items-center gap-1">
                 <div className="w-2 h-2 rounded-full" style={{ background: "oklch(0.60 0.10 25)" }} />
-                AI Costs
+                {t('analytics.legendAiCosts')}
               </div>
               <div className="flex items-center gap-1">
                 <div className="w-2 h-2 rounded-full" style={{ background: "oklch(0.50 0.08 25)" }} />
-                Infra
+                {t('analytics.legendInfra')}
               </div>
             </div>
           </div>
@@ -327,7 +329,7 @@ export default function CharacterAnalyticsPage() {
         {ratingTrend && ratingTrend.totalReviews > 0 && (
           <div className="bg-card rounded-xl p-4 border border-border">
             <div className="flex items-center justify-between mb-3">
-              <h3 className="text-xs font-medium text-muted-foreground">Rating Distribution</h3>
+              <h3 className="text-xs font-medium text-muted-foreground">{t('analytics.ratingDistribution')}</h3>
               <div className="flex items-center gap-1">
                 <Star className="w-3.5 h-3.5 text-warning fill-warning" />
                 <span className="text-sm font-bold">
@@ -365,7 +367,7 @@ export default function CharacterAnalyticsPage() {
         {/* Top Users */}
         {topUsers.length > 0 && (
           <div className="bg-card rounded-xl p-4 border border-border">
-            <h3 className="text-xs font-medium text-muted-foreground mb-3">Top Users</h3>
+            <h3 className="text-xs font-medium text-muted-foreground mb-3">{t('analytics.topUsers')}</h3>
             <div className="space-y-2">
               {topUsers.map((user, i) => {
                 const maxMsgs = topUsers[0]?.messageCount ?? 1
@@ -392,24 +394,24 @@ export default function CharacterAnalyticsPage() {
 
         {/* Cost Summary */}
         <div className="bg-card rounded-xl p-4 border border-border">
-          <h3 className="text-xs font-medium text-muted-foreground mb-3">Cost Summary</h3>
+          <h3 className="text-xs font-medium text-muted-foreground mb-3">{t('analytics.costSummary')}</h3>
           <div className="space-y-2">
             <div className="flex justify-between text-sm">
-              <span className="text-muted-foreground">Gross Revenue</span>
-              <span className="font-medium">{formatNum(totals.revenue)} Stars</span>
+              <span className="text-muted-foreground">{t('analytics.grossRevenue')}</span>
+              <span className="font-medium">{formatNum(totals.revenue)} {t('common.stars')}</span>
             </div>
             <div className="flex justify-between text-sm">
-              <span className="text-muted-foreground">AI Costs</span>
+              <span className="text-muted-foreground">{t('analytics.aiCosts')}</span>
               <span className="text-destructive">-{formatNum(totals.aiCosts)}</span>
             </div>
             <div className="flex justify-between text-sm">
-              <span className="text-muted-foreground">Infra Costs</span>
+              <span className="text-muted-foreground">{t('analytics.infraCosts')}</span>
               <span className="text-destructive">-{formatNum(totals.infraCosts)}</span>
             </div>
             <div className="border-t border-border pt-2 flex justify-between text-sm">
-              <span className="font-medium">Net Revenue</span>
+              <span className="font-medium">{t('analytics.netRevenue')}</span>
               <span className="font-bold text-primary">
-                {formatNum(Math.max(0, totals.revenue - totals.aiCosts - totals.infraCosts))} Stars
+                {formatNum(Math.max(0, totals.revenue - totals.aiCosts - totals.infraCosts))} {t('common.stars')}
               </span>
             </div>
           </div>
@@ -418,7 +420,7 @@ export default function CharacterAnalyticsPage() {
         {/* Recent Activity */}
         {recentActivity.length > 0 && (
           <div className="bg-card rounded-xl p-4 border border-border">
-            <h3 className="text-xs font-medium text-muted-foreground mb-3">Recent Activity</h3>
+            <h3 className="text-xs font-medium text-muted-foreground mb-3">{t('analytics.recentActivity')}</h3>
             <div className="space-y-2.5">
               {recentActivity.slice(0, 10).map((item, i) => (
                 <ActivityRow key={`${item.type}-${item.timestamp}-${i}`} item={item} />
@@ -434,21 +436,21 @@ export default function CharacterAnalyticsPage() {
             className="flex-1 bg-card rounded-xl p-3 border border-border text-center hover:border-primary/30 transition-colors"
           >
             <BarChart3 className="w-4 h-4 mx-auto mb-1 text-primary" />
-            <div className="text-xs">Earnings</div>
+            <div className="text-xs">{t('analytics.quickEarnings')}</div>
           </Link>
           <Link
             href={`/create?edit=${id}`}
             className="flex-1 bg-card rounded-xl p-3 border border-border text-center hover:border-primary/30 transition-colors"
           >
             <Edit3 className="w-4 h-4 mx-auto mb-1 text-primary" />
-            <div className="text-xs">Edit</div>
+            <div className="text-xs">{t('analytics.quickEdit')}</div>
           </Link>
           <Link
             href={`/catalog/${id}`}
             className="flex-1 bg-card rounded-xl p-3 border border-border text-center hover:border-primary/30 transition-colors"
           >
             <Eye className="w-4 h-4 mx-auto mb-1 text-primary" />
-            <div className="text-xs">View</div>
+            <div className="text-xs">{t('analytics.quickView')}</div>
           </Link>
         </div>
       </div>
@@ -497,34 +499,35 @@ function MetricCard({
   )
 }
 
-const activityConfig: Record<
-  string,
-  { icon: React.ReactNode; color: string; label: (d: Record<string, unknown>) => string }
-> = {
-  review: {
-    icon: <Star className="w-3.5 h-3.5" />,
-    color: "text-warning",
-    label: (d) => `Left a ${d.rating}-star review`,
-  },
-  payment: {
-    icon: <CreditCard className="w-3.5 h-3.5" />,
-    color: "text-primary",
-    label: (d) => `Purchased ${d.energy ?? d.stars} ${d.energy ? "energy" : "stars"}`,
-  },
-  new_user: {
-    icon: <UserPlus className="w-3.5 h-3.5" />,
-    color: "text-success",
-    label: () => "Started chatting",
-  },
-  favorite: {
-    icon: <Heart className="w-3.5 h-3.5" />,
-    color: "text-destructive",
-    label: () => "Added to favorites",
-  },
+const activityIcons: Record<string, { icon: React.ReactNode; color: string }> = {
+  review: { icon: <Star className="w-3.5 h-3.5" />, color: "text-warning" },
+  payment: { icon: <CreditCard className="w-3.5 h-3.5" />, color: "text-primary" },
+  new_user: { icon: <UserPlus className="w-3.5 h-3.5" />, color: "text-success" },
+  favorite: { icon: <Heart className="w-3.5 h-3.5" />, color: "text-destructive" },
 }
 
 function ActivityRow({ item }: { item: ActivityItem }) {
-  const config = activityConfig[item.type] ?? activityConfig.new_user
+  const { t } = useTranslation()
+  const config = activityIcons[item.type] ?? activityIcons.new_user
+
+  function getLabel(type: string, details: Record<string, unknown>): string {
+    switch (type) {
+      case "review":
+        return t('analytics.activityReview').replace('{n}', String(details.rating))
+      case "payment": {
+        const amount = details.energy ?? details.stars
+        const unit = details.energy ? "energy" : "stars"
+        return t('analytics.activityPayment').replace('{n}', String(amount)).replace('{unit}', unit)
+      }
+      case "new_user":
+        return t('analytics.activityNewUser')
+      case "favorite":
+        return t('analytics.activityFavorite')
+      default:
+        return t('analytics.activityNewUser')
+    }
+  }
+
   return (
     <div className="flex items-center gap-3">
       <div className={`${config.color} shrink-0`}>{config.icon}</div>
@@ -533,7 +536,7 @@ function ActivityRow({ item }: { item: ActivityItem }) {
           <span className="font-medium">
             {item.username ? `@${item.username}` : "User"}
           </span>{" "}
-          <span className="text-muted-foreground">{config.label(item.details)}</span>
+          <span className="text-muted-foreground">{getLabel(item.type, item.details)}</span>
         </div>
         {item.type === "review" && typeof item.details.text === "string" && (
           <p className="text-[10px] text-muted-foreground truncate mt-0.5">

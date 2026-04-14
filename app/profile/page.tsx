@@ -1,6 +1,8 @@
 "use client"
 
 import { useState, memo, useCallback } from "react"
+import { useSettings } from "@/lib/settings"
+import { useTranslation } from "@/lib/i18n"
 import Link from "next/link"
 import {
   User,
@@ -21,6 +23,7 @@ import {
   Crown,
 } from "lucide-react"
 import { BottomNav } from "@/components/app-shell"
+import { apiClient } from "@/lib/telegram/api"
 import { useAuth } from "@/lib/telegram/auth"
 import {
   usePaymentProducts,
@@ -49,15 +52,16 @@ const EnergyBar = memo(function EnergyBar({
   isPlusUser: boolean
   resetLabel: string
 }) {
+  const { t } = useTranslation()
   const percentage = Math.min(100, (dailyRemaining / dailyMax) * 100)
 
   return (
     <div className="bg-card rounded-2xl p-4 border border-border">
       <div className="flex items-center justify-between mb-2">
-        <span className="text-sm font-medium">Today&apos;s Messages</span>
+        <span className="text-sm font-medium">{t('profile.todaysMessages')}</span>
         {isPlusUser && (
           <span className="text-xs bg-primary/20 text-primary px-2 py-0.5 rounded-full font-medium">
-            Plus Member
+            {t('profile.plusMember')}
           </span>
         )}
       </div>
@@ -71,10 +75,10 @@ const EnergyBar = memo(function EnergyBar({
 
       <div className="flex items-center justify-between text-xs">
         <span className="text-muted-foreground">
-          {dailyRemaining} of {dailyMax} daily messages
+          {dailyRemaining} {t('profile.energyOf')} {dailyMax} {t('profile.dailyMessages')}
         </span>
         {bonusEnergy > 0 && (
-          <span className="text-primary font-medium">+{bonusEnergy} bonus</span>
+          <span className="text-primary font-medium">+{bonusEnergy} {t('profile.bonus')}</span>
         )}
       </div>
 
@@ -98,7 +102,8 @@ const PlusStatusCard = memo(function PlusStatusCard({
   onCancel: () => void
   isCancelling: boolean
 }) {
-  const expDate = new Date(expiresAt).toLocaleDateString("en-US", {
+  const { t, language } = useTranslation()
+  const expDate = new Date(expiresAt).toLocaleDateString(language, {
     month: "short", day: "numeric", year: "numeric",
   })
 
@@ -109,16 +114,16 @@ const PlusStatusCard = memo(function PlusStatusCard({
           <Crown className="w-4 h-4 text-primary-foreground" />
         </div>
         <div className="flex-1">
-          <h3 className="font-semibold text-sm">Plus Active</h3>
+          <h3 className="font-semibold text-sm">{t('profile.plusStatus.title')}</h3>
           <p className="text-xs text-muted-foreground">
-            {daysRemaining} days remaining — expires {expDate}
+            {daysRemaining} {t('profile.plusStatus.daysLeft')} — {t('profile.plusStatus.expires')} {expDate}
           </p>
         </div>
       </div>
 
       <div className="flex items-center justify-between text-xs">
         <span className="text-muted-foreground">
-          Auto-renewal: {autoRenew ? "On" : "Off"}
+          {t('profile.plusStatus.autoRenew')}: {autoRenew ? t('profile.plusStatus.on') : t('profile.plusStatus.off')}
         </span>
         {autoRenew && (
           <button
@@ -126,7 +131,7 @@ const PlusStatusCard = memo(function PlusStatusCard({
             disabled={isCancelling}
             className="text-destructive hover:underline disabled:opacity-50"
           >
-            {isCancelling ? "Cancelling..." : "Cancel renewal"}
+            {isCancelling ? t('profile.plusStatus.cancelling') : t('profile.plusStatus.cancelRenewal')}
           </button>
         )}
       </div>
@@ -143,11 +148,12 @@ const PlusPromoCard = memo(function PlusPromoCard({
   isPurchasing: boolean
   price: number
 }) {
+  const { t } = useTranslation()
   const benefits = [
-    { icon: Zap, text: "50 messages per day (5x more)" },
-    { icon: Sparkles, text: "Voice messages from characters" },
-    { icon: Star, text: "Photo generation with characters" },
-    { icon: Gift, text: "Early access to new features" },
+    { icon: Zap, text: t('profile.plusPromo.benefit1') },
+    { icon: Sparkles, text: t('profile.plusPromo.benefit2') },
+    { icon: Star, text: t('profile.plusPromo.benefit3') },
+    { icon: Gift, text: t('profile.plusPromo.benefit4') },
   ]
 
   return (
@@ -157,8 +163,8 @@ const PlusPromoCard = memo(function PlusPromoCard({
           <Sparkles className="w-4 h-4 text-primary-foreground" />
         </div>
         <div>
-          <h3 className="font-semibold text-sm">Upgrade to Plus</h3>
-          <p className="text-xs text-muted-foreground">{price} Stars/month</p>
+          <h3 className="font-semibold text-sm">{t('profile.plusPromo.title')}</h3>
+          <p className="text-xs text-muted-foreground">{price} {t('profile.plusPromo.starsPerMonth')}</p>
         </div>
       </div>
 
@@ -183,7 +189,7 @@ const PlusPromoCard = memo(function PlusPromoCard({
         ) : (
           <Zap className="w-4 h-4" />
         )}
-        {isPurchasing ? "Processing..." : "Subscribe Now"}
+        {isPurchasing ? t('profile.plusPromo.processing') : t('profile.plusPromo.subscribe')}
       </button>
     </div>
   )
@@ -198,11 +204,13 @@ const MessagePacksSection = memo(function MessagePacksSection({
   onPurchase: (productId: string) => void
   isPurchasing: boolean
 }) {
+  const { t } = useTranslation()
+
   return (
     <div>
-      <h3 className="font-semibold text-sm mb-3">Buy Message Packs</h3>
+      <h3 className="font-semibold text-sm mb-3">{t('profile.messagePacks')}</h3>
       <p className="text-xs text-muted-foreground mb-3">
-        Bonus messages for any character — never expire
+        {t('profile.messagePacks.subtitle')}
       </p>
       <div className="flex gap-2">
         {packs.map((pack) => (
@@ -216,12 +224,12 @@ const MessagePacksSection = memo(function MessagePacksSection({
           >
             {pack.bonusPercent >= 25 && (
               <span className="text-[9px] bg-primary text-primary-foreground px-1.5 py-0.5 rounded font-medium">
-                {pack.bonusPercent >= 50 ? "BEST" : "POPULAR"}
+                {pack.bonusPercent >= 50 ? t('profile.best') : t('profile.popular')}
               </span>
             )}
             <div className="text-lg font-bold mt-1">{pack.energyAmount}</div>
-            <div className="text-[10px] text-muted-foreground">messages</div>
-            <div className="text-xs text-primary font-medium mt-1">{pack.starsPrice} Stars</div>
+            <div className="text-[10px] text-muted-foreground">{t('profile.messages')}</div>
+            <div className="text-xs text-primary font-medium mt-1">{pack.starsPrice} {t('common.stars')}</div>
           </button>
         ))}
       </div>
@@ -230,6 +238,7 @@ const MessagePacksSection = memo(function MessagePacksSection({
 })
 
 const CreatorStarsSection = memo(function CreatorStarsSection() {
+  const { t } = useTranslation()
   const { summary } = useEarningsSummary()
   const balance = summary?.unpaidBalance ?? 0
 
@@ -244,26 +253,27 @@ const CreatorStarsSection = memo(function CreatorStarsSection() {
         </div>
         <div className="flex-1">
           <div className="text-xl font-bold flex items-center gap-1">
-            {balance.toLocaleString()} <span className="text-base">Stars</span>
+            {balance.toLocaleString()} <span className="text-base">{t('common.stars')}</span>
           </div>
-          <div className="text-xs text-muted-foreground">Creator earnings (50% share)</div>
+          <div className="text-xs text-muted-foreground">{t('profile.creatorEarnings')}</div>
         </div>
         <ChevronRight className="w-4 h-4 text-muted-foreground" />
       </div>
-      <p className="text-[10px] text-muted-foreground">Tap for full earnings dashboard</p>
+      <p className="text-[10px] text-muted-foreground">{t('profile.tapForDashboard')}</p>
     </Link>
   )
 })
 
 const PaymentHistorySection = memo(function PaymentHistorySection() {
+  const { t, language } = useTranslation()
   const { transactions, isLoading } = usePaymentHistory(10)
   const [expanded, setExpanded] = useState(false)
 
   if (isLoading || transactions.length === 0) return null
 
   const typeLabel: Record<string, string> = {
-    ENERGY_PURCHASE: "Energy",
-    PLUS_SUBSCRIPTION: "Plus",
+    ENERGY_PURCHASE: t('profile.paymentType.energy'),
+    PLUS_SUBSCRIPTION: t('profile.paymentType.plus'),
   }
 
   const statusColor: Record<string, string> = {
@@ -281,7 +291,7 @@ const PaymentHistorySection = memo(function PaymentHistorySection() {
       >
         <div className="flex items-center gap-2">
           <CreditCard className="w-4 h-4 text-muted-foreground" />
-          <span className="text-sm font-medium">Payment History</span>
+          <span className="text-sm font-medium">{t('profile.paymentHistory')}</span>
         </div>
         <ChevronRight className={`w-4 h-4 text-muted-foreground transition-transform ${expanded ? "rotate-90" : ""}`} />
       </button>
@@ -300,16 +310,16 @@ const PaymentHistorySection = memo(function PaymentHistorySection() {
               <div className="flex-1 min-w-0">
                 <div className="text-xs font-medium">
                   {typeLabel[tx.type] || tx.type}
-                  {tx.energyAmount ? ` — ${tx.energyAmount} msgs` : ""}
+                  {tx.energyAmount ? ` — ${tx.energyAmount} ${t('profile.msgs')}` : ""}
                 </div>
                 <div className="text-[10px] text-muted-foreground">
-                  {new Date(tx.createdAt).toLocaleDateString("en-US", {
+                  {new Date(tx.createdAt).toLocaleDateString(language, {
                     month: "short", day: "numeric",
                   })}
                 </div>
               </div>
               <div className="text-right">
-                <div className="text-xs font-medium">{tx.starsAmount} Stars</div>
+                <div className="text-xs font-medium">{tx.starsAmount} {t('common.stars')}</div>
                 <div className={`text-[10px] ${statusColor[tx.status] || "text-muted-foreground"}`}>
                   {tx.status.charAt(0) + tx.status.slice(1).toLowerCase()}
                 </div>
@@ -322,90 +332,171 @@ const PaymentHistorySection = memo(function PaymentHistorySection() {
   )
 })
 
-// Settings data
-interface SettingsItem {
-  icon: React.ElementType
-  label: string
-  value: string
-  href?: string
-}
-
-const settingsSections: Array<{ title: string; items: SettingsItem[] }> = [
-  {
-    title: "Account",
-    items: [
-      { icon: Globe, label: "Language", value: "English" },
-      { icon: Bell, label: "Notifications", value: "On" },
-      { icon: Shield, label: "Privacy", value: "" },
-      { icon: Palette, label: "Theme", value: "Dark" },
-    ]
-  },
-  {
-    title: "Creator",
-    items: [
-      { icon: Sparkles, label: "My Characters", value: "", href: "/my-characters" },
-      { icon: Star, label: "Creator Dashboard", value: "", href: "/my-characters" },
-    ]
-  },
-  {
-    title: "Support",
-    items: [
-      { icon: HelpCircle, label: "Help Center", value: "" },
-      { icon: FileText, label: "Terms of Service", value: "" },
-      { icon: Shield, label: "Privacy Policy", value: "" },
-    ]
-  },
+const LANGUAGES = [
+  { code: "en", label: "English" },
+  { code: "ru", label: "Русский" },
+  { code: "es", label: "Español" },
+  { code: "de", label: "Deutsch" },
+  { code: "fr", label: "Français" },
+  { code: "ja", label: "日本語" },
+  { code: "zh", label: "中文" },
+  { code: "ko", label: "한국어" },
 ]
 
-const SettingsSection = memo(function SettingsSection() {
+function SettingsSection() {
+  const { t } = useTranslation()
+  const { theme, setTheme, language, setLanguage } = useSettings()
+  const [showLangPicker, setShowLangPicker] = useState(false)
+  const [notifications, setNotifications] = useState(() => {
+    if (typeof window !== "undefined") {
+      return localStorage.getItem("al_notifications") !== "off"
+    }
+    return true
+  })
+
+  const langLabel = LANGUAGES.find(l => l.code === language)?.label ?? "English"
+
+  const handleLanguageChange = useCallback((code: string) => {
+    setLanguage(code)
+    setShowLangPicker(false)
+  }, [setLanguage])
+
+  const handleNotificationsToggle = useCallback(() => {
+    setNotifications(prev => {
+      const next = !prev
+      localStorage.setItem("al_notifications", next ? "on" : "off")
+      apiClient.put("/users/me", { notificationsEnabled: next }).catch(() => {})
+      return next
+    })
+  }, [])
+
+  const handleThemeToggle = useCallback(() => {
+    setTheme(theme === "dark" ? "light" : "dark")
+  }, [theme, setTheme])
+
   return (
     <div className="space-y-4">
-      {settingsSections.map((section) => (
-        <div key={section.title}>
-          <h3 className="text-xs text-muted-foreground font-medium mb-2 px-1">{section.title}</h3>
-          <div className="bg-card rounded-2xl border border-border overflow-hidden divide-y divide-border">
-            {section.items.map((item) => {
-              const content = (
-                <>
-                  <div className="flex items-center gap-3">
-                    <item.icon className="w-4 h-4 text-muted-foreground" />
-                    <span className="text-sm">{item.label}</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {item.value && <span className="text-xs text-muted-foreground">{item.value}</span>}
-                    <ChevronRight className="w-4 h-4 text-muted-foreground" />
-                  </div>
-                </>
-              )
-
-              return item.href ? (
-                <Link
-                  key={item.label}
-                  href={item.href}
-                  className="w-full flex items-center justify-between p-3 hover:bg-muted/50 transition-colors"
-                >
-                  {content}
-                </Link>
-              ) : (
-                <button
-                  key={item.label}
-                  className="w-full flex items-center justify-between p-3 hover:bg-muted/50 transition-colors"
-                >
-                  {content}
-                </button>
-              )
-            })}
+      {/* Account */}
+      <div>
+        <h3 className="text-xs text-muted-foreground font-medium mb-2 px-1">{t('profile.account')}</h3>
+        <div className="bg-card rounded-2xl border border-border overflow-hidden divide-y divide-border">
+          {/* Language */}
+          <div>
+            <button
+              onClick={() => setShowLangPicker(!showLangPicker)}
+              className="w-full flex items-center justify-between p-3 hover:bg-muted/50 transition-colors"
+            >
+              <div className="flex items-center gap-3">
+                <Globe className="w-4 h-4 text-muted-foreground" />
+                <span className="text-sm">{t('profile.language')}</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-muted-foreground">{langLabel}</span>
+                <ChevronRight className={`w-4 h-4 text-muted-foreground transition-transform ${showLangPicker ? "rotate-90" : ""}`} />
+              </div>
+            </button>
+            {showLangPicker && (
+              <div className="px-3 pb-3 grid grid-cols-2 gap-1">
+                {LANGUAGES.map(lang => (
+                  <button
+                    key={lang.code}
+                    onClick={() => handleLanguageChange(lang.code)}
+                    className={`text-xs px-3 py-2 rounded-lg transition-colors ${language === lang.code ? "bg-primary text-primary-foreground" : "bg-muted hover:bg-muted/80"}`}
+                  >
+                    {lang.label}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
+
+          {/* Notifications */}
+          <button
+            onClick={handleNotificationsToggle}
+            className="w-full flex items-center justify-between p-3 hover:bg-muted/50 transition-colors"
+          >
+            <div className="flex items-center gap-3">
+              <Bell className="w-4 h-4 text-muted-foreground" />
+              <span className="text-sm">{t('profile.notifications')}</span>
+            </div>
+            <div className={`w-10 h-6 rounded-full p-0.5 transition-colors ${notifications ? "bg-primary" : "bg-muted"}`}>
+              <div className={`w-5 h-5 rounded-full bg-white transition-transform ${notifications ? "translate-x-4" : "translate-x-0"}`} />
+            </div>
+          </button>
+
+          {/* Theme */}
+          <button
+            onClick={handleThemeToggle}
+            className="w-full flex items-center justify-between p-3 hover:bg-muted/50 transition-colors"
+          >
+            <div className="flex items-center gap-3">
+              <Palette className="w-4 h-4 text-muted-foreground" />
+              <span className="text-sm">{t('profile.theme')}</span>
+            </div>
+            <div className={`w-10 h-6 rounded-full p-0.5 transition-colors ${theme === "dark" ? "bg-primary" : "bg-muted"}`}>
+              <div className={`w-5 h-5 rounded-full bg-white transition-transform ${theme === "dark" ? "translate-x-4" : "translate-x-0"}`} />
+            </div>
+          </button>
         </div>
-      ))}
+      </div>
+
+      {/* Creator */}
+      <div>
+        <h3 className="text-xs text-muted-foreground font-medium mb-2 px-1">{t('profile.creator')}</h3>
+        <div className="bg-card rounded-2xl border border-border overflow-hidden divide-y divide-border">
+          <Link href="/my-characters" className="w-full flex items-center justify-between p-3 hover:bg-muted/50 transition-colors">
+            <div className="flex items-center gap-3">
+              <Sparkles className="w-4 h-4 text-muted-foreground" />
+              <span className="text-sm">{t('profile.myCharacters')}</span>
+            </div>
+            <ChevronRight className="w-4 h-4 text-muted-foreground" />
+          </Link>
+          <Link href="/earnings" className="w-full flex items-center justify-between p-3 hover:bg-muted/50 transition-colors">
+            <div className="flex items-center gap-3">
+              <Star className="w-4 h-4 text-muted-foreground" />
+              <span className="text-sm">{t('profile.creatorDashboard')}</span>
+            </div>
+            <ChevronRight className="w-4 h-4 text-muted-foreground" />
+          </Link>
+        </div>
+      </div>
+
+      {/* Support */}
+      <div>
+        <h3 className="text-xs text-muted-foreground font-medium mb-2 px-1">{t('profile.support')}</h3>
+        <div className="bg-card rounded-2xl border border-border overflow-hidden divide-y divide-border">
+          <a href="https://t.me/AgentLaunchpadBot" target="_blank" rel="noopener noreferrer" className="w-full flex items-center justify-between p-3 hover:bg-muted/50 transition-colors">
+            <div className="flex items-center gap-3">
+              <HelpCircle className="w-4 h-4 text-muted-foreground" />
+              <span className="text-sm">{t('profile.helpCenter')}</span>
+            </div>
+            <ChevronRight className="w-4 h-4 text-muted-foreground" />
+          </a>
+          <Link href="/terms" className="w-full flex items-center justify-between p-3 hover:bg-muted/50 transition-colors">
+            <div className="flex items-center gap-3">
+              <FileText className="w-4 h-4 text-muted-foreground" />
+              <span className="text-sm">{t('profile.termsOfService')}</span>
+            </div>
+            <ChevronRight className="w-4 h-4 text-muted-foreground" />
+          </Link>
+          <Link href="/privacy" className="w-full flex items-center justify-between p-3 hover:bg-muted/50 transition-colors">
+            <div className="flex items-center gap-3">
+              <Shield className="w-4 h-4 text-muted-foreground" />
+              <span className="text-sm">{t('profile.privacyPolicy')}</span>
+            </div>
+            <ChevronRight className="w-4 h-4 text-muted-foreground" />
+          </Link>
+        </div>
+      </div>
     </div>
   )
-})
+}
 
 // ============================================================================
 // MAIN PAGE
 // ============================================================================
 export default function ProfilePage() {
+  const { t, language } = useTranslation()
   const { user } = useAuth()
   const { products } = usePaymentProducts()
   const { status: plusStatus } = usePlusStatus()
@@ -425,10 +516,10 @@ export default function ProfilePage() {
   tomorrow.setUTCHours(0, 0, 0, 0)
   const hoursUntilReset = Math.max(0, Math.floor((tomorrow.getTime() - now.getTime()) / (1000 * 60 * 60)))
   const minsUntilReset = Math.max(0, Math.floor(((tomorrow.getTime() - now.getTime()) % (1000 * 60 * 60)) / (1000 * 60)))
-  const resetLabel = `Resets in ${hoursUntilReset}h ${minsUntilReset}m`
+  const resetLabel = `${t('profile.resetsIn')} ${hoursUntilReset}h ${minsUntilReset}m`
 
   const memberSince = user?.createdAt
-    ? new Date(user.createdAt).toLocaleDateString("en-US", { month: "long", year: "numeric" })
+    ? new Date(user.createdAt).toLocaleDateString(language, { month: "long", year: "numeric" })
     : ""
 
   const handleSubscribe = useCallback(async () => {
@@ -457,7 +548,7 @@ export default function ProfilePage() {
               {user?.username ? `@${user.username}` : user?.firstName || "User"}
             </h1>
             {memberSince && (
-              <p className="text-sm text-muted-foreground">Member since {memberSince}</p>
+              <p className="text-sm text-muted-foreground">{t('profile.memberSince')} {memberSince}</p>
             )}
           </div>
         </div>

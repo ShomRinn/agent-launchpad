@@ -20,6 +20,7 @@ import {
   AlertCircle,
 } from "lucide-react"
 import { BottomNav, gradients, genreColors, genreEmojis, EnergyPill } from "@/components/app-shell"
+import { useTranslation } from "@/lib/i18n"
 import {
   useCharacters,
   useTrending,
@@ -154,6 +155,7 @@ const GenrePill = memo(function GenrePill({
 })
 
 const GridCard = memo(function GridCard({ character }: { character: ApiCharacter }) {
+  const { t } = useTranslation()
   const gradient = gradients[character.gradientIndex % gradients.length]
   const initials = getInitials(character.name)
   const displayGenre = character.genres[0] ? (GENRE_DISPLAY[character.genres[0]] ?? character.genres[0]) : ""
@@ -202,9 +204,9 @@ const GridCard = memo(function GridCard({ character }: { character: ApiCharacter
         </div>
         <p className="text-[10px] text-muted-foreground">@{character.creatorUsername || "unknown"}</p>
         <div className="flex items-center justify-between text-[10px] text-muted-foreground pt-0.5">
-          <span>{formatNumber(character.totalMessages)} msgs</span>
+          <span>{formatNumber(character.totalMessages)} {t('catalog.msgs')}</span>
           <span className={`font-medium px-1.5 py-0.5 rounded ${character.accessLevel === "FREE" ? "bg-success/20 text-success" : "bg-primary/20 text-primary"}`}>
-            {character.accessLevel === "FREE" ? "Free" : "Plus"}
+            {character.accessLevel === "FREE" ? t('catalog.free') : t('catalog.plus')}
           </span>
         </div>
       </div>
@@ -213,6 +215,7 @@ const GridCard = memo(function GridCard({ character }: { character: ApiCharacter
 })
 
 const ListCard = memo(function ListCard({ character }: { character: ApiCharacter }) {
+  const { t } = useTranslation()
   const gradient = gradients[character.gradientIndex % gradients.length]
   const initials = getInitials(character.name)
 
@@ -241,7 +244,7 @@ const ListCard = memo(function ListCard({ character }: { character: ApiCharacter
               <span className="text-[10px]">{character.avgRating.toFixed(1)}</span>
             </div>
           )}
-          <span className="text-[10px] text-muted-foreground">{formatNumber(character.totalMessages)} msgs</span>
+          <span className="text-[10px] text-muted-foreground">{formatNumber(character.totalMessages)} {t('catalog.msgs')}</span>
           <div className="flex items-center gap-0.5 text-muted-foreground">
             <MessageCircle className="w-2.5 h-2.5" />
             {character.hasVoice && <Mic className="w-2.5 h-2.5" />}
@@ -251,7 +254,7 @@ const ListCard = memo(function ListCard({ character }: { character: ApiCharacter
       </div>
 
       <span className={`font-medium px-2 py-1 rounded-lg text-xs ${character.accessLevel === "FREE" ? "bg-success/20 text-success" : "bg-primary/20 text-primary"}`}>
-        {character.accessLevel === "FREE" ? "Free" : "Plus"}
+        {character.accessLevel === "FREE" ? t('catalog.free') : t('catalog.plus')}
       </span>
     </Link>
   )
@@ -296,6 +299,7 @@ const FeaturedCard = memo(function FeaturedCard({ character }: { character: ApiC
 // ============================================================================
 
 export default function CatalogPage() {
+  const { t } = useTranslation()
   const [searchQuery, setSearchQuery] = useState("")
   const [selectedGenre, setSelectedGenre] = useState("All")
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid")
@@ -380,7 +384,7 @@ export default function CatalogPage() {
       {/* Top Bar */}
       <div className="sticky top-0 z-40 bg-background/95 backdrop-blur-sm border-b border-border px-4 py-3">
         <div className="flex items-center justify-between mb-3">
-          <h1 className="text-xl font-bold font-heading">Catalog</h1>
+          <h1 className="text-xl font-bold font-heading">{t('catalog.title')}</h1>
           <EnergyPill />
         </div>
 
@@ -389,7 +393,7 @@ export default function CatalogPage() {
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
           <input
             type="text"
-            placeholder="Search characters..."
+            placeholder={t('catalog.searchPlaceholder')}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             className="w-full bg-muted/50 rounded-xl pl-10 pr-20 py-2.5 text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/50 transition-all"
@@ -417,12 +421,12 @@ export default function CatalogPage() {
         {showFilters && (
           <div className="mt-3 p-3 bg-card rounded-xl border border-border space-y-3">
             <div>
-              <span className="text-xs text-muted-foreground mb-2 block flex items-center gap-1"><ArrowUpDown className="w-3 h-3" /> Sort by</span>
+              <span className="text-xs text-muted-foreground mb-2 block flex items-center gap-1"><ArrowUpDown className="w-3 h-3" /> {t('catalog.sortBy')}</span>
               <div className="flex gap-2 flex-wrap">
-                {([["popular", "Popular"], ["rating", "Rating"], ["newest", "Newest"], ["messages", "Messages"]] as const).map(([key, label]) => (
+                {([["popular", t('catalog.popular')], ["rating", t('catalog.topRated')], ["newest", t('catalog.newest')], ["messages", t('catalog.mostMessages')]] as [string, string][]).map(([key, label]) => (
                   <button
                     key={key}
-                    onClick={() => setSortBy(key)}
+                    onClick={() => setSortBy(key as typeof sortBy)}
                     className={`px-2.5 py-1 rounded-lg text-xs transition-colors ${
                       sortBy === key
                         ? "bg-primary text-primary-foreground"
@@ -435,9 +439,9 @@ export default function CatalogPage() {
               </div>
             </div>
             <div>
-              <span className="text-xs text-muted-foreground mb-2 block">Access</span>
+              <span className="text-xs text-muted-foreground mb-2 block">{t('catalog.access')}</span>
               <div className="flex gap-2">
-                {["Free", "Plus Only"].map((access) => (
+                {[["Free", t('catalog.free')], ["Plus Only", t('catalog.plusOnly')]].map(([access, label]) => (
                   <button
                     key={access}
                     onClick={() => toggleFilter(accessFilters, access, setAccessFilters)}
@@ -447,15 +451,15 @@ export default function CatalogPage() {
                         : "bg-muted text-muted-foreground hover:bg-muted/80"
                     }`}
                   >
-                    {access}
+                    {label}
                   </button>
                 ))}
               </div>
             </div>
             <div>
-              <span className="text-xs text-muted-foreground mb-2 block">Capabilities</span>
+              <span className="text-xs text-muted-foreground mb-2 block">{t('catalog.capabilities')}</span>
               <div className="flex gap-2">
-                {["Voice", "Photo"].map((cap) => (
+                {[["Voice", t('catalog.voice')], ["Photo", t('catalog.photo')]].map(([cap, label]) => (
                   <button
                     key={cap}
                     onClick={() => toggleFilter(capFilters, cap, setCapFilters)}
@@ -465,13 +469,13 @@ export default function CatalogPage() {
                         : "bg-muted text-muted-foreground hover:bg-muted/80"
                     }`}
                   >
-                    {cap}
+                    {label}
                   </button>
                 ))}
               </div>
             </div>
             <div>
-              <span className="text-xs text-muted-foreground mb-2 block flex items-center gap-1"><Globe className="w-3 h-3" /> Language</span>
+              <span className="text-xs text-muted-foreground mb-2 block flex items-center gap-1"><Globe className="w-3 h-3" /> {t('catalog.filterLanguage')}</span>
               <div className="flex gap-2 flex-wrap">
                 {availableLanguages.map((lang) => (
                   <button
@@ -489,7 +493,7 @@ export default function CatalogPage() {
               </div>
             </div>
             <div className="flex items-center justify-between">
-              <span className="text-xs">Show 18+ content</span>
+              <span className="text-xs">{t('catalog.show18Plus')}</span>
               <button
                 onClick={() => setShow18Plus(!show18Plus)}
                 className={`w-10 h-5 rounded-full transition-colors ${show18Plus ? "bg-primary" : "bg-muted"}`}
@@ -532,7 +536,7 @@ export default function CatalogPage() {
           <section>
             <div className="flex items-center gap-2 mb-3">
               <TrendingUp className="w-4 h-4 text-primary" />
-              <h2 className="text-sm font-semibold">Trending Now</h2>
+              <h2 className="text-sm font-semibold">{t('catalog.trendingNow')}</h2>
             </div>
             {trendingLoading ? (
               <FeaturedSkeleton />
@@ -550,11 +554,11 @@ export default function CatalogPage() {
         <section>
           <div className="flex items-center justify-between mb-3">
             <h2 className="text-sm font-semibold">
-              {selectedGenre === "All" ? "All Characters" : selectedGenre}
+              {selectedGenre === "All" ? t('catalog.allCharacters') : selectedGenre}
             </h2>
             {!isLoading && (
               <div className="flex items-center gap-2">
-                <span className="text-xs text-muted-foreground">{total} results</span>
+                <span className="text-xs text-muted-foreground">{total} {t('catalog.results')}</span>
                 <button onClick={handlePullRefresh} className="p-1 text-muted-foreground hover:text-foreground transition-colors">
                   <RefreshCw className={`w-3 h-3 ${isPullRefreshing ? "animate-spin" : ""}`} />
                 </button>
@@ -569,23 +573,23 @@ export default function CatalogPage() {
             /* Error state */
             <div className="text-center py-12">
               <AlertCircle className="w-8 h-8 text-destructive mx-auto mb-2" />
-              <p className="text-muted-foreground text-sm mb-2">Failed to load characters</p>
+              <p className="text-muted-foreground text-sm mb-2">{t('catalog.failedToLoad')}</p>
               <button
                 onClick={refresh}
                 className="text-primary text-sm hover:underline inline-flex items-center gap-1"
               >
-                <RefreshCw className="w-3 h-3" /> Try again
+                <RefreshCw className="w-3 h-3" /> {t('catalog.tryAgain')}
               </button>
             </div>
           ) : characters.length === 0 ? (
             /* Empty state */
             <div className="text-center py-12">
-              <p className="text-muted-foreground text-sm">No characters found</p>
+              <p className="text-muted-foreground text-sm">{t('catalog.noResults')}</p>
               <button
                 onClick={clearAllFilters}
                 className="text-primary text-sm mt-2 hover:underline"
               >
-                Clear filters
+                {t('catalog.clearFilters')}
               </button>
             </div>
           ) : (

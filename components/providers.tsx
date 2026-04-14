@@ -6,6 +6,7 @@ import { useAuth } from '@/lib/telegram/auth';
 import { AuthBoundary } from '@/components/auth';
 import { SessionActivityTracker } from '@/components/session';
 import { LoginScreen } from '@/components/login-screen';
+import { SettingsProvider } from '@/lib/settings';
 
 interface ProvidersProps {
   children: ReactNode;
@@ -34,15 +35,17 @@ function AuthGate({ children }: { children: ReactNode }) {
 
 export function Providers({ children }: ProvidersProps) {
   return (
-    <TelegramProvider debug={process.env.NODE_ENV === 'development'}>
-      <AuthProvider autoLogin={true}>
-        <AuthBoundary>
-          <AuthGate>
-            <SessionActivityTracker />
-            {children}
-          </AuthGate>
-        </AuthBoundary>
-      </AuthProvider>
-    </TelegramProvider>
+    <SettingsProvider>
+      <TelegramProvider debug={process.env.NODE_ENV === 'development'}>
+        <AuthProvider autoLogin={true}>
+          <AuthBoundary>
+            <AuthGate>
+              <SessionActivityTracker />
+              {children}
+            </AuthGate>
+          </AuthBoundary>
+        </AuthProvider>
+      </TelegramProvider>
+    </SettingsProvider>
   );
 }

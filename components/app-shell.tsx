@@ -4,6 +4,7 @@ import Link from "next/link"
 import { Compass, Layers, User, Zap } from "lucide-react"
 import { memo } from "react"
 import { useAuth } from "@/lib/telegram/auth"
+import { useTranslation } from "@/lib/i18n"
 
 // ============================================================================
 // SHARED CONSTANTS
@@ -59,19 +60,20 @@ export const genreEmojis: Record<string, string> = {
 // ============================================================================
 // BOTTOM NAVIGATION
 // ============================================================================
-const navItems = [
-  { icon: Compass, label: "Catalog", href: "/catalog", key: "catalog" },
-  { icon: Layers, label: "My Characters", href: "/my-characters", key: "characters" },
-  { icon: User, label: "Profile", href: "/profile", key: "profile" },
-] as const
+type NavKey = "catalog" | "characters" | "profile"
 
-type NavKey = (typeof navItems)[number]["key"]
+const navItemDefs = [
+  { icon: Compass, tKey: "nav.catalog", href: "/catalog", key: "catalog" as const },
+  { icon: Layers, tKey: "nav.characters", href: "/my-characters", key: "characters" as const },
+  { icon: User, tKey: "nav.profile", href: "/profile", key: "profile" as const },
+]
 
 export const BottomNav = memo(function BottomNav({ active }: { active: NavKey }) {
+  const { t } = useTranslation()
   return (
     <nav className="fixed bottom-0 left-0 right-0 z-50 bg-card/95 backdrop-blur-md border-t border-border pb-6 pt-2 safe-area-bottom">
       <div className="flex items-center justify-around max-w-md mx-auto">
-        {navItems.map((item) => (
+        {navItemDefs.map((item) => (
           <Link
             key={item.key}
             href={item.href}
@@ -82,7 +84,7 @@ export const BottomNav = memo(function BottomNav({ active }: { active: NavKey })
             }`}
           >
             <item.icon className={`w-5 h-5 ${active === item.key ? "fill-primary/20" : ""}`} />
-            <span className="text-[10px] font-medium">{item.label}</span>
+            <span className="text-[10px] font-medium">{t(item.tKey)}</span>
           </Link>
         ))}
       </div>

@@ -21,6 +21,7 @@ import {
   Loader2,
 } from "lucide-react"
 import { BottomNav, gradients } from "@/components/app-shell"
+import { useTranslation } from "@/lib/i18n"
 import { apiClient } from "@/lib/telegram/api"
 import { useAuth } from "@/lib/telegram/auth"
 import { useEarningsSummary } from "@/hooks/use-earnings"
@@ -85,16 +86,17 @@ const StatsSummary = memo(function StatsSummary({
   characters: MyCharacter[]
   totalEarned: number
 }) {
+  const { t } = useTranslation()
   const totalMessages = characters.reduce((s, c) => s + c.totalMessages, 0)
   const avgRating = characters.length > 0
     ? characters.reduce((s, c) => s + c.avgRating, 0) / characters.filter(c => c.avgRating > 0).length || 0
     : 0
 
   const stats = [
-    { label: "Characters", value: String(characters.length) },
-    { label: "Total Messages", value: formatNumber(totalMessages) },
-    { label: "Stars Earned", value: formatNumber(totalEarned) },
-    { label: "Avg Rating", value: avgRating > 0 ? avgRating.toFixed(1) : "-" },
+    { label: t('myChars.characters'), value: String(characters.length) },
+    { label: t('myChars.totalMessages'), value: formatNumber(totalMessages) },
+    { label: t('myChars.starsEarned'), value: formatNumber(totalEarned) },
+    { label: t('myChars.avgRating'), value: avgRating > 0 ? avgRating.toFixed(1) : "-" },
   ]
 
   return (
@@ -112,6 +114,7 @@ const StatsSummary = memo(function StatsSummary({
 })
 
 const CharacterCard = memo(function CharacterCard({ character, onDelete }: { character: MyCharacter; onDelete: (id: string) => void }) {
+  const { t } = useTranslation()
   const [showMenu, setShowMenu] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const displayStatus = mapStatus(character.status, character.botStatus)
@@ -147,20 +150,20 @@ const CharacterCard = memo(function CharacterCard({ character, onDelete }: { cha
                 displayStatus === "online" ? "text-success" :
                 displayStatus === "review" ? "text-warning" : "text-muted-foreground"
               }`}>
-                {displayStatus === "online" ? "Online" :
-                 displayStatus === "review" ? "In Review" :
-                 displayStatus === "paused" ? "Paused" : "Draft"}
+                {displayStatus === "online" ? t('myChars.online') :
+                 displayStatus === "review" ? t('myChars.inReview') :
+                 displayStatus === "paused" ? t('myChars.paused') : t('myChars.draft')}
               </span>
             </div>
 
             {displayStatus === "review" ? (
               <div className="flex items-center gap-1 text-warning text-xs">
                 <AlertCircle className="w-3 h-3" />
-                <span>Pending moderation review</span>
+                <span>{t('myChars.pendingReview')}</span>
               </div>
             ) : displayStatus === "draft" ? (
               <Link href={`/create?edit=${character.id}`} className="text-xs text-primary hover:underline">
-                Continue editing
+                {t('myChars.continueEditing')}
               </Link>
             ) : (
               <>
@@ -219,21 +222,21 @@ const CharacterCard = memo(function CharacterCard({ character, onDelete }: { cha
                     className="w-full flex items-center gap-2 px-3 py-2 text-sm hover:bg-muted transition-colors"
                   >
                     <Edit3 className="w-4 h-4" />
-                    Edit
+                    {t('myChars.edit')}
                   </Link>
                   <Link
                     href={`/analytics/${character.id}`}
                     className="w-full flex items-center gap-2 px-3 py-2 text-sm hover:bg-muted transition-colors"
                   >
                     <BarChart3 className="w-4 h-4" />
-                    Analytics
+                    {t('myChars.analytics')}
                   </Link>
                   <Link
                     href={`/catalog/${character.id}`}
                     className="w-full flex items-center gap-2 px-3 py-2 text-sm hover:bg-muted transition-colors"
                   >
                     <ExternalLink className="w-4 h-4" />
-                    View in Catalog
+                    {t('myChars.viewInCatalog')}
                   </Link>
                   <div className="border-t border-border" />
                   {confirmDelete ? (
@@ -242,7 +245,7 @@ const CharacterCard = memo(function CharacterCard({ character, onDelete }: { cha
                       className="w-full flex items-center gap-2 px-3 py-2 text-sm text-destructive bg-destructive/10 font-medium"
                     >
                       <Trash2 className="w-4 h-4" />
-                      Tap to confirm
+                      {t('myChars.confirmDelete')}
                     </button>
                   ) : (
                     <button
@@ -250,7 +253,7 @@ const CharacterCard = memo(function CharacterCard({ character, onDelete }: { cha
                       className="w-full flex items-center gap-2 px-3 py-2 text-sm text-destructive hover:bg-destructive/10 transition-colors"
                     >
                       <Trash2 className="w-4 h-4" />
-                      Delete
+                      {t('myChars.delete')}
                     </button>
                   )}
                 </div>
@@ -264,6 +267,7 @@ const CharacterCard = memo(function CharacterCard({ character, onDelete }: { cha
 })
 
 const EarningsOverview = memo(function EarningsOverview({ totalEarned }: { totalEarned: number }) {
+  const { t } = useTranslation()
   return (
     <Link
       href="/earnings"
@@ -271,39 +275,40 @@ const EarningsOverview = memo(function EarningsOverview({ totalEarned }: { total
     >
       <div className="flex items-center justify-between mb-3">
         <div>
-          <div className="text-xs text-muted-foreground">Total Earnings</div>
+          <div className="text-xs text-muted-foreground">{t('myChars.totalEarnings')}</div>
           <div className="text-2xl font-bold flex items-center gap-1">
             {totalEarned.toLocaleString()} <Star className="w-5 h-5 text-primary" />
           </div>
         </div>
         <span className="px-3 py-1.5 rounded-lg bg-primary text-primary-foreground text-xs font-medium">
-          View Details
+          {t('myChars.viewDetails')}
         </span>
       </div>
       <div className="flex items-center gap-2 text-xs text-muted-foreground">
         <BarChart3 className="w-3 h-3" />
-        <span>Tap for full earnings dashboard</span>
+        <span>{t('myChars.tapForDashboard')}</span>
       </div>
     </Link>
   )
 })
 
 const CreatorTips = memo(function CreatorTips() {
+  const { t } = useTranslation()
   return (
     <div className="bg-card rounded-xl p-4 border border-border">
-      <h3 className="font-semibold text-sm mb-2">Creator Tips</h3>
+      <h3 className="font-semibold text-sm mb-2">{t('myChars.creatorTips')}</h3>
       <ul className="space-y-2 text-xs text-muted-foreground">
         <li className="flex items-start gap-2">
           <span className="text-primary">1.</span>
-          Characters with voice earn 40% more on average
+          {t('myChars.tip1')}
         </li>
         <li className="flex items-start gap-2">
           <span className="text-primary">2.</span>
-          Update your welcome message to increase engagement
+          {t('myChars.tip2')}
         </li>
         <li className="flex items-start gap-2">
           <span className="text-primary">3.</span>
-          Respond to user feedback to improve ratings
+          {t('myChars.tip3')}
         </li>
       </ul>
     </div>
@@ -314,6 +319,7 @@ const CreatorTips = memo(function CreatorTips() {
 // MAIN PAGE
 // ============================================================================
 export default function MyCharactersPage() {
+  const { t } = useTranslation()
   const { user } = useAuth()
   const { data, isLoading, mutate } = useSWR(
     user ? '/characters/my' : null,
@@ -338,13 +344,13 @@ export default function MyCharactersPage() {
     <div className="min-h-screen bg-background pb-24">
       <div className="sticky top-0 z-40 bg-background/95 backdrop-blur-sm border-b border-border px-4 py-3">
         <div className="flex items-center justify-between">
-          <h1 className="text-xl font-bold font-heading">My Characters</h1>
+          <h1 className="text-xl font-bold font-heading">{t('myChars.title')}</h1>
           <Link
             href="/create"
             className="flex items-center gap-1.5 px-3 py-1.5 bg-primary text-primary-foreground rounded-lg text-sm font-medium hover:opacity-90 transition-opacity"
           >
             <Plus className="w-4 h-4" />
-            Create
+            {t('myChars.create')}
           </Link>
         </div>
       </div>
@@ -362,7 +368,7 @@ export default function MyCharactersPage() {
             <EarningsOverview totalEarned={totalEarned} />
 
             <div>
-              <h2 className="font-semibold text-sm mb-3">Your Characters</h2>
+              <h2 className="font-semibold text-sm mb-3">{t('myChars.yourCharacters')}</h2>
               {characters.length > 0 ? (
                 <div className="space-y-3">
                   {characters.map((character) => (
@@ -371,7 +377,7 @@ export default function MyCharactersPage() {
                 </div>
               ) : (
                 <p className="text-sm text-muted-foreground text-center py-6">
-                  No characters yet. Create your first one!
+                  {t('myChars.noCharacters')}
                 </p>
               )}
             </div>
@@ -383,7 +389,7 @@ export default function MyCharactersPage() {
               <div className="w-12 h-12 rounded-xl bg-muted mx-auto mb-2 flex items-center justify-center">
                 <Plus className="w-6 h-6 text-muted-foreground" />
               </div>
-              <p className="text-sm text-muted-foreground">Create another character</p>
+              <p className="text-sm text-muted-foreground">{t('myChars.createAnother')}</p>
             </Link>
 
             <CreatorTips />

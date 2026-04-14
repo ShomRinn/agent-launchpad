@@ -2,6 +2,7 @@
 
 import { useState, memo, useCallback, useMemo } from "react"
 import Link from "next/link"
+import { useTranslation } from "@/lib/i18n"
 import {
   Star,
   ArrowDownLeft,
@@ -52,11 +53,12 @@ const SummaryCard = memo(function SummaryCard({
   onWithdraw: () => void
   isRequesting: boolean
 }) {
+  const { t } = useTranslation()
   return (
     <div className="bg-gradient-to-br from-primary/20 to-secondary/20 rounded-2xl p-4 border border-primary/30">
       <div className="flex items-center justify-between mb-4">
         <div>
-          <div className="text-xs text-muted-foreground">Available to Withdraw</div>
+          <div className="text-xs text-muted-foreground">{t('earnings.availableToWithdraw')}</div>
           <div className="text-3xl font-bold flex items-center gap-1.5">
             {summary.unpaidBalance.toLocaleString()}
             <Star className="w-6 h-6 text-primary" />
@@ -72,29 +74,29 @@ const SummaryCard = memo(function SummaryCard({
           ) : (
             <Wallet className="w-4 h-4" />
           )}
-          Withdraw
+          {t('earnings.withdraw')}
         </button>
       </div>
 
       <div className="grid grid-cols-3 gap-3">
         <div className="bg-background/50 rounded-xl p-2.5 text-center">
           <div className="text-sm font-bold">{summary.totalEarned.toLocaleString()}</div>
-          <div className="text-[10px] text-muted-foreground">Total Earned</div>
+          <div className="text-[10px] text-muted-foreground">{t('earnings.totalEarned')}</div>
         </div>
         <div className="bg-background/50 rounded-xl p-2.5 text-center">
           <div className="text-sm font-bold">{summary.totalWithdrawn.toLocaleString()}</div>
-          <div className="text-[10px] text-muted-foreground">Withdrawn</div>
+          <div className="text-[10px] text-muted-foreground">{t('earnings.withdrawn')}</div>
         </div>
         <div className="bg-background/50 rounded-xl p-2.5 text-center">
           <div className="text-sm font-bold">{summary.characterCount}</div>
-          <div className="text-[10px] text-muted-foreground">Characters</div>
+          <div className="text-[10px] text-muted-foreground">{t('earnings.characters')}</div>
         </div>
       </div>
 
       {summary.pendingWithdrawal > 0 && (
         <div className="flex items-center gap-2 mt-3 text-xs text-warning">
           <Clock className="w-3 h-3" />
-          {summary.pendingWithdrawal} Stars withdrawal pending
+          {t('earnings.withdrawalPending').replace('{n}', String(summary.pendingWithdrawal))}
         </div>
       )}
     </div>
@@ -110,6 +112,7 @@ const CharacterEarningsTable = memo(function CharacterEarningsTable({
 }: {
   earnings: CharacterEarnings[]
 }) {
+  const { t } = useTranslation()
   const [showAll, setShowAll] = useState(false)
   const visible = showAll ? earnings : earnings.slice(0, 5)
 
@@ -117,8 +120,8 @@ const CharacterEarningsTable = memo(function CharacterEarningsTable({
     return (
       <div className="bg-card rounded-2xl p-6 border border-border text-center">
         <PieChart className="w-8 h-8 text-muted-foreground mx-auto mb-2" />
-        <p className="text-sm text-muted-foreground">No earnings yet</p>
-        <p className="text-xs text-muted-foreground mt-1">Publish characters to start earning</p>
+        <p className="text-sm text-muted-foreground">{t('earnings.noEarnings')}</p>
+        <p className="text-xs text-muted-foreground mt-1">{t('earnings.publishToEarn')}</p>
       </div>
     )
   }
@@ -128,8 +131,8 @@ const CharacterEarningsTable = memo(function CharacterEarningsTable({
   return (
     <div className="bg-card rounded-2xl border border-border overflow-hidden">
       <div className="p-3 border-b border-border flex items-center justify-between">
-        <h3 className="font-semibold text-sm">Per Character</h3>
-        <span className="text-[10px] text-muted-foreground">50% revenue share</span>
+        <h3 className="font-semibold text-sm">{t('earnings.perCharacter')}</h3>
+        <span className="text-[10px] text-muted-foreground">{t('earnings.revenueShare')}</span>
       </div>
 
       <div className="divide-y divide-border">
@@ -158,14 +161,14 @@ const CharacterEarningsTable = memo(function CharacterEarningsTable({
               <div className="flex items-center gap-3 text-[10px] text-muted-foreground">
                 <span className="flex items-center gap-0.5">
                   <MessageSquare className="w-3 h-3" />
-                  {e.messageCount.toLocaleString()} msgs
+                  {e.messageCount.toLocaleString()} {t('earnings.msgs')}
                 </span>
                 <span className="flex items-center gap-0.5">
                   <Users className="w-3 h-3" />
-                  {e.uniqueUsers} users
+                  {e.uniqueUsers} {t('earnings.users')}
                 </span>
-                <span>Gross: {e.grossRevenue}</span>
-                <span>Costs: {e.aiCosts + e.infraCosts}</span>
+                <span>{t('earnings.gross')} {e.grossRevenue}</span>
+                <span>{t('earnings.costs')} {e.aiCosts + e.infraCosts}</span>
               </div>
             </div>
           )
@@ -177,7 +180,7 @@ const CharacterEarningsTable = memo(function CharacterEarningsTable({
           onClick={() => setShowAll(!showAll)}
           className="w-full p-2 text-xs text-primary hover:bg-muted/50 transition-colors"
         >
-          {showAll ? "Show less" : `Show all ${earnings.length} characters`}
+          {showAll ? t('earnings.showLess') : t('earnings.showAll').replace('{n}', String(earnings.length))}
         </button>
       )}
     </div>
@@ -193,6 +196,7 @@ const RevenueTrend = memo(function RevenueTrend({
 }: {
   history: EarningPeriod[]
 }) {
+  const { t } = useTranslation()
   // Aggregate by day
   const dailyData = useMemo(() => {
     const byDay = new Map<string, number>();
@@ -217,10 +221,10 @@ const RevenueTrend = memo(function RevenueTrend({
   return (
     <div className="bg-card rounded-2xl p-4 border border-border">
       <div className="flex items-center justify-between mb-3">
-        <h3 className="font-semibold text-sm">Earnings Trend</h3>
+        <h3 className="font-semibold text-sm">{t('earnings.trend')}</h3>
         <div className="flex items-center gap-1 text-xs text-success">
           <TrendingUp className="w-3 h-3" />
-          {total.toLocaleString()} Stars
+          {total.toLocaleString()} {t('common.stars')}
         </div>
       </div>
 
@@ -252,6 +256,7 @@ const CostBreakdown = memo(function CostBreakdown({
 }: {
   earnings: CharacterEarnings[]
 }) {
+  const { t } = useTranslation()
   const totals = useMemo(() => {
     let gross = 0, ai = 0, infra = 0, creator = 0;
     for (const e of earnings) {
@@ -266,15 +271,15 @@ const CostBreakdown = memo(function CostBreakdown({
   if (totals.gross === 0) return null
 
   const segments = [
-    { label: "Your Share", value: totals.creator, color: "bg-primary" },
-    { label: "Platform", value: totals.platform, color: "bg-secondary" },
-    { label: "AI Costs", value: totals.ai, color: "bg-warning" },
-    { label: "Infrastructure", value: totals.infra, color: "bg-muted-foreground" },
+    { label: t('earnings.yourShare'), value: totals.creator, color: "bg-primary" },
+    { label: t('earnings.platform'), value: totals.platform, color: "bg-secondary" },
+    { label: t('earnings.aiCosts'), value: totals.ai, color: "bg-warning" },
+    { label: t('earnings.infrastructure'), value: totals.infra, color: "bg-muted-foreground" },
   ].filter((s) => s.value > 0)
 
   return (
     <div className="bg-card rounded-2xl p-4 border border-border">
-      <h3 className="font-semibold text-sm mb-3">Revenue Breakdown</h3>
+      <h3 className="font-semibold text-sm mb-3">{t('earnings.revenueBreakdown')}</h3>
 
       {/* Stacked bar */}
       <div className="h-4 rounded-full overflow-hidden flex mb-3">
@@ -312,6 +317,7 @@ const WithdrawalsList = memo(function WithdrawalsList({
 }: {
   withdrawals: Withdrawal[]
 }) {
+  const { t, language } = useTranslation()
   const [expanded, setExpanded] = useState(false)
 
   if (withdrawals.length === 0) return null
@@ -330,7 +336,7 @@ const WithdrawalsList = memo(function WithdrawalsList({
       >
         <div className="flex items-center gap-2">
           <ArrowDownLeft className="w-4 h-4 text-muted-foreground" />
-          <span className="text-sm font-medium">Withdrawals</span>
+          <span className="text-sm font-medium">{t('earnings.withdrawals')}</span>
         </div>
         <ChevronRight className={`w-4 h-4 text-muted-foreground transition-transform ${expanded ? "rotate-90" : ""}`} />
       </button>
@@ -343,9 +349,9 @@ const WithdrawalsList = memo(function WithdrawalsList({
                 <Wallet className="w-4 h-4 text-muted-foreground" />
               </div>
               <div className="flex-1 min-w-0">
-                <div className="text-xs font-medium">{w.amount.toLocaleString()} Stars</div>
+                <div className="text-xs font-medium">{w.amount.toLocaleString()} {t('common.stars')}</div>
                 <div className="text-[10px] text-muted-foreground">
-                  {new Date(w.createdAt).toLocaleDateString("en-US", {
+                  {new Date(w.createdAt).toLocaleDateString(language, {
                     month: "short", day: "numeric", year: "numeric",
                   })}
                 </div>
@@ -370,6 +376,7 @@ const EarningsHistorySection = memo(function EarningsHistorySection({
 }: {
   history: EarningPeriod[]
 }) {
+  const { t, language } = useTranslation()
   const [expanded, setExpanded] = useState(false)
 
   if (history.length === 0) return null
@@ -382,7 +389,7 @@ const EarningsHistorySection = memo(function EarningsHistorySection({
       >
         <div className="flex items-center gap-2">
           <BarChart3 className="w-4 h-4 text-muted-foreground" />
-          <span className="text-sm font-medium">Daily Earnings Log</span>
+          <span className="text-sm font-medium">{t('earnings.dailyLog')}</span>
         </div>
         <ChevronRight className={`w-4 h-4 text-muted-foreground transition-transform ${expanded ? "rotate-90" : ""}`} />
       </button>
@@ -390,7 +397,7 @@ const EarningsHistorySection = memo(function EarningsHistorySection({
       {expanded && (
         <div className="px-3 pb-3 space-y-2 max-h-80 overflow-y-auto">
           {history.map((e) => {
-            const date = new Date(e.periodStart).toLocaleDateString("en-US", {
+            const date = new Date(e.periodStart).toLocaleDateString(language, {
               month: "short", day: "numeric",
             })
             return (
@@ -405,7 +412,7 @@ const EarningsHistorySection = memo(function EarningsHistorySection({
                     <Star className="w-2.5 h-2.5 text-primary" />
                   </div>
                   <div className="text-[10px] text-muted-foreground">
-                    {e.messageCount} msgs
+                    {e.messageCount} {t('earnings.msgs')}
                   </div>
                 </div>
               </div>
@@ -449,6 +456,7 @@ function useExportCSV(earnings: CharacterEarnings[]) {
 export default function EarningsPage() {
   const { user } = useAuth()
   const router = useRouter()
+  const { t } = useTranslation()
 
   useBackButton(() => router.push("/my-characters"))
 
@@ -471,9 +479,9 @@ export default function EarningsPage() {
       <div className="min-h-screen bg-background flex items-center justify-center">
         <div className="text-center px-6">
           <AlertCircle className="w-12 h-12 text-muted-foreground mx-auto mb-3" />
-          <p className="text-muted-foreground mb-3">Please sign in to continue</p>
+          <p className="text-muted-foreground mb-3">{t('earnings.signIn')}</p>
           <Link href="/profile" className="text-primary text-sm hover:underline">
-            Go to Profile
+            {t('earnings.goToProfile')}
           </Link>
         </div>
       </div>
@@ -487,14 +495,14 @@ export default function EarningsPage() {
       {/* Header */}
       <div className="sticky top-0 z-40 bg-background/95 backdrop-blur-sm border-b border-border px-4 py-3">
         <div className="flex items-center justify-between">
-          <h1 className="text-xl font-bold font-heading">Earnings</h1>
+          <h1 className="text-xl font-bold font-heading">{t('earnings.title')}</h1>
           {earnings.length > 0 && (
             <button
               onClick={exportCSV}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border text-xs font-medium hover:bg-muted transition-colors"
             >
               <Download className="w-3.5 h-3.5" />
-              Export
+              {t('earnings.export')}
             </button>
           )}
         </div>
@@ -535,19 +543,19 @@ export default function EarningsPage() {
         {/* Info */}
         {!isLoading && (
           <div className="bg-card rounded-2xl p-4 border border-border">
-            <h3 className="font-semibold text-sm mb-2">How Earnings Work</h3>
+            <h3 className="font-semibold text-sm mb-2">{t('earnings.howItWorks')}</h3>
             <ul className="space-y-2 text-xs text-muted-foreground">
               <li className="flex items-start gap-2">
                 <Star className="w-3 h-3 text-primary shrink-0 mt-0.5" />
-                Users purchase message packs with Telegram Stars
+                {t('earnings.howItem1')}
               </li>
               <li className="flex items-start gap-2">
                 <Zap className="w-3 h-3 text-primary shrink-0 mt-0.5" />
-                AI and infrastructure costs are deducted from gross revenue
+                {t('earnings.howItem2')}
               </li>
               <li className="flex items-start gap-2">
                 <Wallet className="w-3 h-3 text-primary shrink-0 mt-0.5" />
-                You receive 50% of net revenue, paid out via Fragment
+                {t('earnings.howItem3')}
               </li>
             </ul>
           </div>

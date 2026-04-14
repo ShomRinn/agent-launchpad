@@ -33,6 +33,7 @@ import {
 } from "lucide-react"
 import { apiClient } from "@/lib/telegram/api"
 import { useDebounce } from "@/hooks/use-characters"
+import { useTranslation } from "@/lib/i18n"
 
 // ============================================================================
 // DATA & CONSTANTS
@@ -77,12 +78,12 @@ const LANGUAGE_OPTIONS = [
 ]
 
 const personalityTemplates = [
-  { id: "friendly", name: "Friendly", desc: "Warm and welcoming" },
-  { id: "mysterious", name: "Mysterious", desc: "Enigmatic and intriguing" },
-  { id: "witty", name: "Witty", desc: "Sharp and humorous" },
-  { id: "caring", name: "Caring", desc: "Supportive and kind" },
-  { id: "adventurous", name: "Adventurous", desc: "Bold and exciting" },
-  { id: "custom", name: "Custom", desc: "Define your own" },
+  { id: "friendly", nameKey: "create.templateFriendly", descKey: "create.templateFriendlyDesc" },
+  { id: "mysterious", nameKey: "create.templateMysterious", descKey: "create.templateMysteriousDesc" },
+  { id: "witty", nameKey: "create.templateWitty", descKey: "create.templateWittyDesc" },
+  { id: "caring", nameKey: "create.templateCaring", descKey: "create.templateCaringDesc" },
+  { id: "adventurous", nameKey: "create.templateAdventurous", descKey: "create.templateAdventurousDesc" },
+  { id: "custom", nameKey: "create.templateCustom", descKey: "create.templateCustomDesc" },
 ]
 
 const voices = [
@@ -180,7 +181,13 @@ async function uploadAvatarFile(characterId: string, file: File): Promise<{ avat
 // ============================================================================
 // WIZARD HEADER
 // ============================================================================
-const STEP_LABELS = ["Basics", "Personality", "Capabilities", "Rules", "Launch"]
+const STEP_LABEL_KEYS = [
+  "create.stepBasics",
+  "create.stepPersonality",
+  "create.stepCapabilities",
+  "create.stepRules",
+  "create.stepLaunch",
+]
 
 function WizardHeader({
   step,
@@ -199,6 +206,7 @@ function WizardHeader({
   canNavigate?: boolean
   onStepClick?: (s: number) => void
 }) {
+  const { t } = useTranslation()
   return (
     <div className="sticky top-0 z-40 bg-background/95 backdrop-blur-sm border-b border-border px-4 py-3">
       <div className="flex items-center gap-3 mb-3">
@@ -210,12 +218,12 @@ function WizardHeader({
         </button>
         <div className="flex-1">
           <h1 className="font-semibold text-base">{title}</h1>
-          <p className="text-xs text-muted-foreground">Step {step} of {totalSteps}</p>
+          <p className="text-xs text-muted-foreground">{t('create.stepOf').replace('{step}', String(step)).replace('{total}', String(totalSteps))}</p>
         </div>
         {isSaving && (
           <div className="flex items-center gap-1 text-xs text-muted-foreground">
             <Loader2 className="w-3 h-3 animate-spin" />
-            Saving...
+            {t('create.saving')}
           </div>
         )}
       </div>
@@ -232,7 +240,7 @@ function WizardHeader({
                   ? "bg-primary/50 hover:bg-primary/70"
                   : "bg-muted hover:bg-muted-foreground/30"
               }`}
-              title={STEP_LABELS[s - 1]}
+              title={t(STEP_LABEL_KEYS[s - 1] ?? "")}
             />
           ))}
         </div>
@@ -284,6 +292,7 @@ function Step1Basics({
     },
   })
 
+  const { t } = useTranslation()
   const [showBotGuide, setShowBotGuide] = useState(false)
   const [show18PlusConfirm, setShow18PlusConfirm] = useState(false)
   const [nameStatus, setNameStatus] = useState<"idle" | "checking" | "available" | "taken">("idle")
@@ -326,7 +335,7 @@ function Step1Basics({
     if (!file) return
 
     if (file.size > 5 * 1024 * 1024) {
-      setSubmitError("Image must be under 5MB")
+      setSubmitError(t('create.imageTooLarge'))
       return
     }
 
@@ -405,7 +414,7 @@ function Step1Basics({
     setSubmitError(null)
 
     if (nameStatus === "taken") {
-      setSubmitError("You already have a character with this name")
+      setSubmitError(t('create.nameTaken'))
       return
     }
 
@@ -481,17 +490,17 @@ function Step1Basics({
       <div className="p-4 space-y-6">
         {/* Bot Token */}
         <div>
-          <label className="text-sm font-medium mb-2 block">Telegram Bot Token</label>
+          <label className="text-sm font-medium mb-2 block">{t('create.botToken')}</label>
           {data.hasBotToken && !wantsChangeToken ? (
             <div className="w-full bg-input border border-success/40 rounded-xl px-4 py-3 text-sm flex items-center gap-2">
               <Check className="w-4 h-4 text-success" />
-              <span className="text-success">Bot token already configured</span>
+              <span className="text-success">{t('create.botTokenConfigured')}</span>
               <button
                 type="button"
                 onClick={() => setWantsChangeToken(true)}
                 className="ml-auto text-xs text-primary hover:underline"
               >
-                Change token
+                {t('create.changeToken')}
               </button>
             </div>
           ) : (
@@ -503,29 +512,29 @@ function Step1Basics({
             />
           )}
           <p className="text-xs text-muted-foreground mt-1">
-            {data.hasBotToken && !wantsChangeToken ? "Bot is already connected. Click 'Change token' only if you want to replace it." : data.hasBotToken ? "Enter a new token to replace the current bot." : "Optional — you can add this later before publishing."}
+            {data.hasBotToken && !wantsChangeToken ? "Bot is already connected. Click 'Change token' only if you want to replace it." : data.hasBotToken ? "Enter a new token to replace the current bot." : t('create.botTokenOptional')}
           </p>
           <button
             type="button"
             onClick={() => setShowBotGuide(!showBotGuide)}
             className="text-xs text-primary mt-2 flex items-center gap-1"
           >
-            How to get a bot token?
+            {t('create.howToGetToken')}
             {showBotGuide ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
           </button>
           {showBotGuide && (
             <div className="mt-2 p-3 bg-card rounded-lg text-xs text-muted-foreground space-y-1">
-              <p>1. Open @BotFather in Telegram</p>
-              <p>2. Send /newbot command</p>
-              <p>3. Follow instructions to create your bot</p>
-              <p>4. Copy the token and paste it here</p>
+              <p>{t('create.botGuideStep1')}</p>
+              <p>{t('create.botGuideStep2')}</p>
+              <p>{t('create.botGuideStep3')}</p>
+              <p>{t('create.botGuideStep4')}</p>
             </div>
           )}
         </div>
 
         {/* Avatar */}
         <div>
-          <label className="text-sm font-medium mb-2 block">Avatar</label>
+          <label className="text-sm font-medium mb-2 block">{t('create.avatar')}</label>
           <div className="flex gap-3">
             {avatarPreview ? (
               <div className="relative">
@@ -567,7 +576,7 @@ function Step1Basics({
                 className="w-full py-2 px-3 rounded-xl border border-border text-xs font-medium hover:bg-muted transition-colors flex items-center justify-center gap-2"
               >
                 <Upload className="w-3 h-3" />
-                Upload Image
+                {t('create.uploadImage')}
               </button>
               {!avatarPreview && (
                 <div className="flex gap-1 overflow-x-auto pb-1">
@@ -589,7 +598,7 @@ function Step1Basics({
 
         {/* Character Name */}
         <div>
-          <label className="text-sm font-medium mb-2 block">Character Name</label>
+          <label className="text-sm font-medium mb-2 block">{t('create.characterName')}</label>
           <div className="relative">
             <input
               type="text"
@@ -606,12 +615,12 @@ function Step1Basics({
             </div>
           </div>
           {errors.name && <p className="text-xs text-destructive mt-1">{errors.name.message}</p>}
-          {nameStatus === "taken" && <p className="text-xs text-destructive mt-1">You already have a character with this name</p>}
+          {nameStatus === "taken" && <p className="text-xs text-destructive mt-1">{t('create.nameTaken')}</p>}
         </div>
 
         {/* Tagline */}
         <div>
-          <label className="text-sm font-medium mb-2 block">Tagline</label>
+          <label className="text-sm font-medium mb-2 block">{t('create.tagline')}</label>
           <div className="relative">
             <textarea
               placeholder="Mystical oracle who guides seekers through cosmic mysteries..."
@@ -632,7 +641,7 @@ function Step1Basics({
         {/* Genre Selection */}
         <div>
           <label className="text-sm font-medium mb-2 block">
-            Genre (select up to 3)
+            {t('create.genre')}
             {errors.genres && <span className="text-destructive ml-2 font-normal">{errors.genres.message}</span>}
           </label>
           <div className="flex flex-wrap gap-2">
@@ -661,7 +670,7 @@ function Step1Basics({
         {/* Languages */}
         <div>
           <label className="text-sm font-medium mb-2 block">
-            Languages
+            {t('create.languages')}
             {errors.languages && <span className="text-destructive ml-2 font-normal">{errors.languages.message}</span>}
           </label>
           <div className="flex flex-wrap gap-2">
@@ -685,8 +694,8 @@ function Step1Basics({
         {/* 18+ Toggle */}
         <div className="flex items-center justify-between py-3 px-4 bg-card rounded-xl border border-border">
           <div>
-            <div className="text-sm font-medium">Adult Content (18+)</div>
-            <div className="text-xs text-muted-foreground">Enable mature themes</div>
+            <div className="text-sm font-medium">{t('create.adultContent')}</div>
+            <div className="text-xs text-muted-foreground">{t('create.enableMatureThemes')}</div>
           </div>
           <button
             type="button"
@@ -710,10 +719,9 @@ function Step1Basics({
       {show18PlusConfirm && (
         <div className="fixed inset-0 z-[60] bg-black/60 flex items-center justify-center p-6">
           <div className="bg-card rounded-2xl p-6 max-w-sm w-full space-y-4">
-            <h3 className="font-semibold text-base">Enable Adult Content?</h3>
+            <h3 className="font-semibold text-base">{t('create.enableAdultTitle')}</h3>
             <p className="text-sm text-muted-foreground">
-              This marks your character as 18+ only. Users will need to have adult content enabled to see it.
-              As the bot owner, you are responsible for all content generated.
+              {t('create.enableAdultBody')}
             </p>
             <div className="flex gap-3">
               <button
@@ -721,14 +729,14 @@ function Step1Basics({
                 onClick={() => setShow18PlusConfirm(false)}
                 className="flex-1 py-2.5 rounded-xl border border-border text-sm font-medium hover:bg-muted transition-colors"
               >
-                Cancel
+                {t('create.cancel')}
               </button>
               <button
                 type="button"
                 onClick={confirm18Plus}
                 className="flex-1 py-2.5 rounded-xl bg-rose-500 text-white text-sm font-medium hover:opacity-90 transition-opacity"
               >
-                Enable 18+
+                {t('create.enable18')}
               </button>
             </div>
           </div>
@@ -745,11 +753,11 @@ function Step1Basics({
           {isSubmitting ? (
             <>
               <Loader2 className="w-4 h-4 animate-spin" />
-              Saving...
+              {t('create.saving')}
             </>
           ) : (
             <>
-              Continue
+              {t('create.continue')}
               <ChevronRight className="w-4 h-4" />
             </>
           )}
@@ -787,11 +795,11 @@ const PROMPT_TEMPLATES: Record<string, (name: string) => string> = {
 }
 
 const CREATIVITY_LABELS = [
-  { max: 20, label: "Very Consistent", desc: "Predictable, focused responses" },
-  { max: 40, label: "Consistent", desc: "Reliable with slight variation" },
-  { max: 60, label: "Balanced", desc: "Good mix of consistency and creativity" },
-  { max: 80, label: "Creative", desc: "Varied and imaginative responses" },
-  { max: 100, label: "Very Creative", desc: "Highly unpredictable and inventive" },
+  { max: 20, labelKey: "create.creativityVeryConsistent", descKey: "create.creativityVeryConsistentDesc" },
+  { max: 40, labelKey: "create.creativityConsistent", descKey: "create.creativityConsistentDesc" },
+  { max: 60, labelKey: "create.creativityBalanced", descKey: "create.creativityBalancedDesc" },
+  { max: 80, labelKey: "create.creativityCreative", descKey: "create.creativityCreativeDesc" },
+  { max: 100, labelKey: "create.creativityVeryCreative", descKey: "create.creativityVeryCreativeDesc" },
 ]
 
 function getCreativityLabel(value: number) {
@@ -863,6 +871,7 @@ function Step2Personality({
     },
   })
 
+  const { t } = useTranslation()
   const [showTips, setShowTips] = useState(false)
   const [showExamples, setShowExamples] = useState(false)
   const [contentWarning, setContentWarning] = useState<string | null>(null)
@@ -962,21 +971,21 @@ function Step2Personality({
       <div className="p-4 space-y-6">
         {/* Personality Template */}
         <div>
-          <label className="text-sm font-medium mb-2 block">Personality Type</label>
+          <label className="text-sm font-medium mb-2 block">{t('create.personalityTemplate')}</label>
           <div className="grid grid-cols-2 gap-2">
-            {personalityTemplates.map((t) => (
+            {personalityTemplates.map((tmpl) => (
               <button
-                key={t.id}
+                key={tmpl.id}
                 type="button"
-                onClick={() => applyTemplate(t.id)}
+                onClick={() => applyTemplate(tmpl.id)}
                 className={`p-3 rounded-xl text-left transition-all border ${
-                  watchedTemplate === t.id
+                  watchedTemplate === tmpl.id
                     ? "bg-primary/10 border-primary"
                     : "bg-card border-border hover:border-primary/50"
                 }`}
               >
-                <div className="text-sm font-medium">{t.name}</div>
-                <div className="text-[10px] text-muted-foreground">{t.desc}</div>
+                <div className="text-sm font-medium">{t(tmpl.nameKey)}</div>
+                <div className="text-[10px] text-muted-foreground">{t(tmpl.descKey)}</div>
               </button>
             ))}
           </div>
@@ -986,7 +995,7 @@ function Step2Personality({
         <div>
           <div className="flex items-center justify-between mb-2">
             <label className="text-sm font-medium">
-              System Prompt
+              {t('create.systemPrompt')}
               <span className="text-muted-foreground font-normal ml-1 text-xs">
                 ({(watchedPrompt || "").length}/4000)
               </span>
@@ -1072,7 +1081,7 @@ function Step2Personality({
         {/* Welcome Message */}
         <div>
           <label className="text-sm font-medium mb-2 block">
-            Welcome Message
+            {t('create.welcomeMessage')}
             <span className="text-muted-foreground font-normal ml-1 text-xs">
               ({(watchedWelcome || "").length}/1000)
             </span>
@@ -1101,7 +1110,7 @@ function Step2Personality({
           {/* Welcome message preview */}
           {(watchedWelcome || "").length >= 10 && (
             <div className="mt-2 p-3 bg-card rounded-xl">
-              <div className="text-[10px] text-muted-foreground mb-1.5">Preview</div>
+              <div className="text-[10px] text-muted-foreground mb-1.5">{t('create.preview')}</div>
               <div className="flex gap-2">
                 <div className={`w-6 h-6 rounded-full bg-gradient-to-br ${gradients[data.selectedGradient % gradients.length]} flex items-center justify-center shrink-0`}>
                   <span className="text-[8px] font-bold text-white/90">
@@ -1119,8 +1128,8 @@ function Step2Personality({
         {/* Creativity Slider */}
         <div>
           <div className="flex items-center justify-between mb-2">
-            <label className="text-sm font-medium">Creativity</label>
-            <span className="text-xs font-medium text-primary">{creativityInfo?.label}</span>
+            <label className="text-sm font-medium">{t('create.creativity')}</label>
+            <span className="text-xs font-medium text-primary">{creativityInfo ? t(creativityInfo.labelKey) : ""}</span>
           </div>
           <input
             type="range"
@@ -1131,9 +1140,9 @@ function Step2Personality({
             className="w-full accent-primary"
           />
           <div className="flex justify-between items-start mt-1">
-            <span className="text-[10px] text-muted-foreground">Consistent</span>
-            <span className="text-[10px] text-muted-foreground text-center flex-1">{creativityInfo?.desc}</span>
-            <span className="text-[10px] text-muted-foreground">Creative</span>
+            <span className="text-[10px] text-muted-foreground">{t('create.creativityConsistent')}</span>
+            <span className="text-[10px] text-muted-foreground text-center flex-1">{creativityInfo ? t(creativityInfo.descKey) : ""}</span>
+            <span className="text-[10px] text-muted-foreground">{t('create.creativityCreative')}</span>
           </div>
         </div>
 
@@ -1154,7 +1163,7 @@ function Step2Personality({
             onClick={onBack}
             className="flex-1 py-3 rounded-xl font-semibold text-sm border border-border hover:bg-muted transition-colors"
           >
-            Back
+            {t('create.back')}
           </button>
           <button
             type="submit"
@@ -1164,11 +1173,11 @@ function Step2Personality({
             {isSubmitting ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin" />
-                Saving...
+                {t('create.saving')}
               </>
             ) : (
               <>
-                Continue
+                {t('create.continue')}
                 <ChevronRight className="w-4 h-4" />
               </>
             )}
@@ -1229,6 +1238,7 @@ function Step3Capabilities({
     },
   })
 
+  const { t } = useTranslation()
   const [playingVoice, setPlayingVoice] = useState<string | null>(null)
   const [submitError, setSubmitError] = useState<string | null>(null)
 
@@ -1326,7 +1336,7 @@ function Step3Capabilities({
               </div>
               <div>
                 <div className="font-semibold text-sm flex items-center gap-2">
-                  Voice Messages
+                  {t('create.voiceMessages')}
                   <span className="text-[10px] bg-primary/20 text-primary px-1.5 py-0.5 rounded">PLUS</span>
                 </div>
                 <div className="text-xs text-muted-foreground">AI-generated voice replies — ~3 energy per message</div>
@@ -1347,7 +1357,7 @@ function Step3Capabilities({
           {watchedHasVoice && (
             <div className="px-4 pb-4 border-t border-border pt-3">
               <label className="text-xs text-muted-foreground mb-2 block">
-                Voice Style
+                {t('create.voiceStyle')}
                 {errors.voiceStyle && <span className="text-destructive ml-1">{errors.voiceStyle.message}</span>}
               </label>
               <div className="grid grid-cols-3 gap-2">
@@ -1392,7 +1402,7 @@ function Step3Capabilities({
               </div>
               <div>
                 <div className="font-semibold text-sm flex items-center gap-2">
-                  Photo Generation
+                  {t('create.photoGeneration')}
                   <span className="text-[10px] bg-primary/20 text-primary px-1.5 py-0.5 rounded">PLUS</span>
                 </div>
                 <div className="text-xs text-muted-foreground">AI-generated images in chat — ~5 energy per image</div>
@@ -1413,7 +1423,7 @@ function Step3Capabilities({
           {watchedHasPhoto && (
             <div className="px-4 pb-4 border-t border-border pt-3">
               <label className="text-xs text-muted-foreground mb-2 block">
-                Art Style
+                {t('create.artStyle')}
                 {errors.artStyle && <span className="text-destructive ml-1">{errors.artStyle.message}</span>}
               </label>
               <div className="flex flex-wrap gap-2">
@@ -1527,7 +1537,7 @@ function Step3Capabilities({
             onClick={onBack}
             className="flex-1 py-3 rounded-xl font-semibold text-sm border border-border hover:bg-muted transition-colors"
           >
-            Back
+            {t('create.back')}
           </button>
           <button
             type="submit"
@@ -1537,11 +1547,11 @@ function Step3Capabilities({
             {isSubmitting ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin" />
-                Saving...
+                {t('create.saving')}
               </>
             ) : (
               <>
-                Continue
+                {t('create.continue')}
                 <ChevronRight className="w-4 h-4" />
               </>
             )}
@@ -1614,6 +1624,7 @@ function Step4Rules({
     },
   })
 
+  const { t } = useTranslation()
   const [newTopic, setNewTopic] = useState("")
   const [submitError, setSubmitError] = useState<string | null>(null)
 
@@ -1754,7 +1765,7 @@ function Step4Rules({
 
         {/* Access Level */}
         <div>
-          <label className="text-sm font-medium mb-1 block">Access Level</label>
+          <label className="text-sm font-medium mb-1 block">{t('create.accessLevel')}</label>
           <p className="text-xs text-muted-foreground mb-3">
             Free characters get more visibility. Plus Only restricts access to paying subscribers.
           </p>
@@ -1766,7 +1777,7 @@ function Step4Rules({
                 watchedAccess === "free" ? "bg-success/20 border-success text-success" : "bg-muted border-transparent text-muted-foreground"
               }`}
             >
-              <span>Free</span>
+              <span>{t('create.free')}</span>
               <span className="text-[10px] opacity-70">All users</span>
             </button>
             <button
@@ -1776,7 +1787,7 @@ function Step4Rules({
                 watchedAccess === "plus" ? "bg-primary/20 border-primary text-primary" : "bg-muted border-transparent text-muted-foreground"
               }`}
             >
-              <span>Plus Only</span>
+              <span>{t('create.plusOnly')}</span>
               <span className="text-[10px] opacity-70">Subscribers</span>
             </button>
           </div>
@@ -1784,14 +1795,14 @@ function Step4Rules({
 
         {/* Visibility */}
         <div>
-          <label className="text-sm font-medium mb-1 block">Visibility</label>
+          <label className="text-sm font-medium mb-1 block">{t('create.visibility')}</label>
           <p className="text-xs text-muted-foreground mb-3">
             Public characters appear in the catalog. Unlisted are accessible only via direct link.
           </p>
           <div className="space-y-2">
             {[
-              { id: "public" as const, icon: Eye, label: "Public", desc: "Listed in catalog for all users to discover" },
-              { id: "unlisted" as const, icon: EyeOff, label: "Unlisted", desc: "Only accessible via direct link — good for testing" },
+              { id: "public" as const, icon: Eye, labelKey: "create.public" as const, desc: "Listed in catalog for all users to discover" },
+              { id: "unlisted" as const, icon: EyeOff, labelKey: "create.unlisted" as const, desc: "Only accessible via direct link — good for testing" },
             ].map((opt) => (
               <button
                 key={opt.id}
@@ -1809,7 +1820,7 @@ function Step4Rules({
                   <opt.icon className={`w-4 h-4 ${watchedVisibility === opt.id ? "text-primary" : "text-muted-foreground"}`} />
                 </div>
                 <div className="text-left flex-1">
-                  <div className="text-sm font-medium">{opt.label}</div>
+                  <div className="text-sm font-medium">{t(opt.labelKey)}</div>
                   <div className="text-[10px] text-muted-foreground">{opt.desc}</div>
                 </div>
                 {watchedVisibility === opt.id && (
@@ -1859,12 +1870,12 @@ function Step4Rules({
             <div className="flex items-center justify-between px-3 py-2.5">
               <span className="text-xs text-muted-foreground">Access</span>
               <span className={`text-xs font-medium ${watchedAccess === "free" ? "text-success" : "text-primary"}`}>
-                {watchedAccess === "free" ? "Free" : "Plus Only"}
+                {watchedAccess === "free" ? t('create.free') : t('create.plusOnly')}
               </span>
             </div>
             <div className="flex items-center justify-between px-3 py-2.5">
               <span className="text-xs text-muted-foreground">Visibility</span>
-              <span className="text-xs font-medium">{watchedVisibility === "public" ? "Public" : "Unlisted"}</span>
+              <span className="text-xs font-medium">{watchedVisibility === "public" ? t('create.public') : t('create.unlisted')}</span>
             </div>
             <div className="flex items-center justify-between px-3 py-2.5">
               <span className="text-xs text-muted-foreground">Adult</span>
@@ -1921,7 +1932,7 @@ function Step4Rules({
             onClick={onBack}
             className="flex-1 py-3 rounded-xl font-semibold text-sm border border-border hover:bg-muted transition-colors"
           >
-            Back
+            {t('create.back')}
           </button>
           <button
             type="submit"
@@ -1931,11 +1942,11 @@ function Step4Rules({
             {isSubmitting ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin" />
-                Saving...
+                {t('create.saving')}
               </>
             ) : (
               <>
-                Continue
+                {t('create.continue')}
                 <ChevronRight className="w-4 h-4" />
               </>
             )}
@@ -1963,6 +1974,7 @@ function Step5Launch({
   onSaveDraft: () => void
 }) {
   const router = useRouter()
+  const { t } = useTranslation()
   const [isPublishing, setIsPublishing] = useState(false)
   const [isPublished, setIsPublished] = useState(false)
   const [publishError, setPublishError] = useState<string | null>(null)
@@ -1977,10 +1989,10 @@ function Step5Launch({
   const checklist = [
     { label: "Character Info", value: hasInfo ? "Complete" : "Incomplete", status: hasInfo ? "success" : "error" },
     { label: "Personality", value: hasPersonality ? "Defined" : "Missing", status: hasPersonality ? "success" : "error" },
-    { label: "Welcome Message", value: hasWelcome ? "Set" : "Missing", status: hasWelcome ? "success" : "error" },
-    { label: "Bot Token", value: hasToken ? "Connected" : "Not yet (optional)", status: hasToken ? "success" : "warning" },
+    { label: t('create.welcomeMessage'), value: hasWelcome ? "Set" : "Missing", status: hasWelcome ? "success" : "error" },
+    { label: t('create.botToken'), value: hasToken ? "Connected" : "Not yet (optional)", status: hasToken ? "success" : "warning" },
     { label: "Capabilities", value: `Text${data.hasVoice ? ", Voice" : ""}${data.hasPhoto ? ", Photo" : ""}`, status: "success" as const },
-    { label: "Access", value: data.accessLevel === "free" ? "Free" : "Plus Only", status: "success" as const },
+    { label: t('create.accessLevel'), value: data.accessLevel === "free" ? t('create.free') : t('create.plusOnly'), status: "success" as const },
   ]
 
   const handlePublish = async () => {
@@ -2024,7 +2036,7 @@ function Step5Launch({
         <div className="w-20 h-20 rounded-full bg-success/20 flex items-center justify-center mb-6">
           <PartyPopper className="w-10 h-10 text-success" />
         </div>
-        <h2 className="text-2xl font-bold mb-2">Character Published!</h2>
+        <h2 className="text-2xl font-bold mb-2">{t('create.characterPublished')}</h2>
         <p className="text-sm text-muted-foreground mb-2">
           {data.name} is now live and ready to chat.
         </p>
@@ -2061,7 +2073,7 @@ function Step5Launch({
             href="/my-characters"
             className="w-full py-3 rounded-xl bg-primary text-primary-foreground font-semibold text-sm hover:opacity-90 transition-opacity text-center block"
           >
-            View My Characters
+            {t('create.backToMyCharacters')}
           </Link>
         </div>
       </div>
@@ -2073,7 +2085,7 @@ function Step5Launch({
       <div className="p-4 space-y-6">
         {/* Checklist */}
         <div>
-          <h3 className="font-semibold text-sm mb-3">Pre-Launch Checklist</h3>
+          <h3 className="font-semibold text-sm mb-3">{t('create.preLaunchChecklist')}</h3>
           <div className="space-y-2">
             {checklist.map((item, i) => (
               <div key={i} className="flex items-center justify-between py-2 px-3 bg-card rounded-xl">
@@ -2173,7 +2185,7 @@ function Step5Launch({
             onClick={onBack}
             className="flex-1 py-3 rounded-xl font-semibold text-sm border border-border hover:bg-muted transition-colors"
           >
-            Back
+            {t('create.back')}
           </button>
           <button
             onClick={handlePublish}
@@ -2183,12 +2195,12 @@ function Step5Launch({
             {isPublishing ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin" />
-                Publishing...
+                {t('create.publishing')}
               </>
             ) : (
               <>
                 <Sparkles className="w-4 h-4" />
-                Publish Character
+                {t('create.publishCharacter')}
               </>
             )}
           </button>
@@ -2198,7 +2210,7 @@ function Step5Launch({
           disabled={isPublishing}
           className="w-full py-2 text-xs text-muted-foreground hover:text-foreground transition-colors"
         >
-          Save as Draft & Exit
+          {t('create.saveAsDraftExit')}
         </button>
       </div>
     </div>
@@ -2236,6 +2248,7 @@ interface WizardData {
 // ============================================================================
 export default function CreateCharacterPage() {
   const router = useRouter()
+  const { t } = useTranslation()
   const searchParams = useSearchParams()
   const editId = searchParams.get("edit")
   const [step, setStep] = useState(1)
@@ -2302,7 +2315,13 @@ export default function CreateCharacterPage() {
   }, [editId])
 
   const totalSteps = 5
-  const stepTitles = ["Basic Info", "Personality", "Capabilities", "Rules & Visibility", "Launch"]
+  const stepTitles = [
+    t('create.stepBasics'),
+    t('create.stepPersonality'),
+    t('create.stepCapabilities'),
+    t('create.stepRules'),
+    t('create.stepLaunch'),
+  ]
 
   const handleBack = () => {
     if (step === 1) {

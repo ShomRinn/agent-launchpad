@@ -17,6 +17,7 @@ router.use(authenticateJwt);
 // Validation schemas
 const updateProfileSchema = z.object({
   isAdultEnabled: z.boolean().optional(),
+  notificationsEnabled: z.boolean().optional(),
   languageCode: z.string().length(2).optional(),
   creatorBio: z.string().max(500).optional(),
 });

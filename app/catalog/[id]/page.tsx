@@ -33,6 +33,7 @@ import {
 import { useEnergyBalance, usePurchase, usePaymentProducts, type EnergyProduct } from "@/hooks/use-payments"
 import { useCharacterReviews, useSubmitReview, useVoteReview } from "@/hooks/use-reviews"
 import { useAuth } from "@/lib/telegram/auth"
+import { useTranslation } from "@/lib/i18n"
 
 // ============================================================================
 // CONSTANTS
@@ -208,6 +209,7 @@ function DetailSkeleton() {
 
 export default function CharacterDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params)
+  const { t } = useTranslation()
   const { character, isLoading, error, mutate } = useCharacter(id)
   const { toggleFavorite, isToggling } = useToggleFavorite(id)
   const { characters: similarCharacters } = useSimilarCharacters(
@@ -278,9 +280,9 @@ export default function CharacterDetailPage({ params }: { params: Promise<{ id: 
       <div className="min-h-screen bg-background flex items-center justify-center">
         <div className="text-center px-6">
           <AlertCircle className="w-12 h-12 text-destructive mx-auto mb-3" />
-          <p className="text-muted-foreground mb-3">Failed to load character</p>
+          <p className="text-muted-foreground mb-3">{t('detail.failedToLoad')}</p>
           <Link href="/catalog" className="text-primary text-sm hover:underline">
-            Back to Catalog
+            {t('detail.backToCatalog')}
           </Link>
         </div>
       </div>
@@ -292,9 +294,9 @@ export default function CharacterDetailPage({ params }: { params: Promise<{ id: 
     return (
       <div className="min-h-screen bg-background flex items-center justify-center">
         <div className="text-center">
-          <p className="text-muted-foreground mb-2">Character not found</p>
+          <p className="text-muted-foreground mb-2">{t('detail.notFound')}</p>
           <Link href="/catalog" className="text-primary text-sm hover:underline">
-            Back to Catalog
+            {t('detail.backToCatalog')}
           </Link>
         </div>
       </div>
@@ -379,7 +381,7 @@ export default function CharacterDetailPage({ params }: { params: Promise<{ id: 
           <p className="text-sm text-muted-foreground mb-0.5">
             @{character.creator.username}
             {character.creator.creatorVerified && (
-              <span className="ml-1 text-primary" title="Verified creator">✓</span>
+              <span className="ml-1 text-primary" title={t('detail.verifiedCreator')}>✓</span>
             )}
           </p>
           <p className="text-sm text-muted-foreground/80 mb-2">{character.tagline}</p>
@@ -406,28 +408,28 @@ export default function CharacterDetailPage({ params }: { params: Promise<{ id: 
           <div className="flex items-center justify-center gap-2">
             <div className="flex items-center gap-1 px-2 py-1 bg-card rounded-lg text-xs">
               <MessageCircle className="w-3 h-3" />
-              <span>Text</span>
+              <span>{t('detail.capText')}</span>
             </div>
             {character.hasVoice ? (
               <div className="flex items-center gap-1 px-2 py-1 bg-card rounded-lg text-xs">
                 <Mic className="w-3 h-3" />
-                <span>Voice</span>
+                <span>{t('detail.capVoice')}</span>
               </div>
             ) : (
               <div className="flex items-center gap-1 px-2 py-1 bg-card rounded-lg text-xs text-muted-foreground">
                 <Lock className="w-3 h-3" />
-                <span>Voice</span>
+                <span>{t('detail.capVoice')}</span>
               </div>
             )}
             {character.hasPhoto ? (
               <div className="flex items-center gap-1 px-2 py-1 bg-card rounded-lg text-xs">
                 <Camera className="w-3 h-3" />
-                <span>Photo</span>
+                <span>{t('detail.capPhoto')}</span>
               </div>
             ) : (
               <div className="flex items-center gap-1 px-2 py-1 bg-card rounded-lg text-xs text-muted-foreground">
                 <Lock className="w-3 h-3" />
-                <span>Photo</span>
+                <span>{t('detail.capPhoto')}</span>
               </div>
             )}
           </div>
@@ -442,16 +444,16 @@ export default function CharacterDetailPage({ params }: { params: Promise<{ id: 
 
         {/* Stats */}
         <div className="grid grid-cols-2 gap-2">
-          <InfoCard icon={MessageCircle} label="Total Messages" value={formatNumber(character.totalMessages)} />
-          <InfoCard icon={Users} label="Active Users" value={formatNumber(character.totalUsers)} />
-          <InfoCard icon={Heart} label="Favorites" value={formatNumber(character.totalFavorites)} />
-          <InfoCard icon={Globe} label="Languages" value={character.languages.map(displayLanguage).join(", ")} />
+          <InfoCard icon={MessageCircle} label={t('detail.statTotalMessages')} value={formatNumber(character.totalMessages)} />
+          <InfoCard icon={Users} label={t('detail.statActiveUsers')} value={formatNumber(character.totalUsers)} />
+          <InfoCard icon={Heart} label={t('detail.statFavorites')} value={formatNumber(character.totalFavorites)} />
+          <InfoCard icon={Globe} label={t('detail.statLanguages')} value={character.languages.map(displayLanguage).join(", ")} />
         </div>
 
         {/* Sample Conversation */}
         {character.welcomeMessage && (
           <div>
-            <h3 className="text-sm font-semibold mb-2">Welcome Message</h3>
+            <h3 className="text-sm font-semibold mb-2">{t('detail.welcomeMessage')}</h3>
             <div className="bg-card rounded-xl p-3 space-y-3">
               <div className="flex gap-2">
                 {character.thumbnailUrl ? (
@@ -500,13 +502,13 @@ export default function CharacterDetailPage({ params }: { params: Promise<{ id: 
         {/* Reviews */}
         <div>
           <div className="flex items-center justify-between mb-3">
-            <h3 className="text-sm font-semibold">Reviews</h3>
+            <h3 className="text-sm font-semibold">{t('detail.reviews')}</h3>
             {character.reviewCount > 0 && (
               <button
                 onClick={() => setShowAllReviews(!showAllReviews)}
                 className="text-xs text-primary hover:underline"
               >
-                {showAllReviews ? "Show less" : "See all"}
+                {showAllReviews ? t('detail.showLess') : t('detail.seeAll')}
               </button>
             )}
           </div>
@@ -521,7 +523,7 @@ export default function CharacterDetailPage({ params }: { params: Promise<{ id: 
                     <Star key={i} className={`w-3 h-3 ${i < Math.round(character.avgRating) ? "fill-warning text-warning" : "text-muted"}`} />
                   ))}
                 </div>
-                <div className="text-[10px] text-muted-foreground">{formatNumber(character.reviewCount)} reviews</div>
+                <div className="text-[10px] text-muted-foreground">{formatNumber(character.reviewCount)} {t('detail.reviewsCount')}</div>
               </div>
               <div className="flex-1 space-y-1">
                 {ratingBars.map((bar) => (
@@ -554,7 +556,7 @@ export default function CharacterDetailPage({ params }: { params: Promise<{ id: 
           )}
 
           {apiReviews.length === 0 && (
-            <p className="text-xs text-muted-foreground text-center py-4">No reviews yet</p>
+            <p className="text-xs text-muted-foreground text-center py-4">{t('detail.noReviews')}</p>
           )}
 
           {/* Submit Review */}
@@ -565,7 +567,7 @@ export default function CharacterDetailPage({ params }: { params: Promise<{ id: 
                   onClick={() => setShowReviewForm(true)}
                   className="w-full py-2 text-xs text-primary border border-primary/30 rounded-lg hover:bg-primary/10 transition-colors"
                 >
-                  Write a Review
+                  {t('detail.writeReview')}
                 </button>
               ) : (
                 <div className="bg-card rounded-xl p-3 space-y-3">
@@ -579,7 +581,7 @@ export default function CharacterDetailPage({ params }: { params: Promise<{ id: 
                   <textarea
                     value={reviewText}
                     onChange={(e) => setReviewText(e.target.value)}
-                    placeholder="Share your experience..."
+                    placeholder={t('detail.reviewPlaceholder')}
                     rows={3}
                     className="w-full px-3 py-2 bg-muted rounded-lg text-sm resize-none focus:outline-none focus:ring-1 focus:ring-primary"
                   />
@@ -588,7 +590,7 @@ export default function CharacterDetailPage({ params }: { params: Promise<{ id: 
                       onClick={() => setShowReviewForm(false)}
                       className="flex-1 py-2 text-xs text-muted-foreground bg-muted rounded-lg"
                     >
-                      Cancel
+                      {t('detail.cancel')}
                     </button>
                     <button
                       onClick={async () => {
@@ -602,7 +604,7 @@ export default function CharacterDetailPage({ params }: { params: Promise<{ id: 
                       disabled={isSubmittingReview}
                       className="flex-1 py-2 text-xs font-medium bg-primary text-primary-foreground rounded-lg disabled:opacity-50"
                     >
-                      {isSubmittingReview ? "Submitting..." : "Submit"}
+                      {isSubmittingReview ? t('detail.submitting') : t('detail.submit')}
                     </button>
                   </div>
                 </div>
@@ -614,7 +616,7 @@ export default function CharacterDetailPage({ params }: { params: Promise<{ id: 
         {/* Similar Characters */}
         {similarCharacters.length > 0 && (
           <div>
-            <h3 className="text-sm font-semibold mb-3">Similar Characters</h3>
+            <h3 className="text-sm font-semibold mb-3">{t('detail.similarCharacters')}</h3>
             <div className="flex gap-3 overflow-x-auto scrollbar-hide -mx-4 px-4 pb-2">
               {similarCharacters.map((c) => (
                 <SimilarCharacterCard key={c.id} character={c} />
@@ -629,7 +631,7 @@ export default function CharacterDetailPage({ params }: { params: Promise<{ id: 
         <div className="fixed inset-0 z-[60] bg-black/50 flex items-end" onClick={() => setShowEnergyPacks(false)}>
           <div className="w-full bg-card rounded-t-2xl p-4 pb-8 safe-area-bottom" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between mb-4">
-              <h3 className="font-semibold">Buy Messages for {character.name}</h3>
+              <h3 className="font-semibold">{t('detail.buyMessagesFor').replace('{name}', character.name)}</h3>
               <button onClick={() => setShowEnergyPacks(false)} className="p-1 hover:bg-muted rounded-lg">
                 <AlertCircle className="w-4 h-4 text-muted-foreground" />
               </button>
@@ -637,7 +639,7 @@ export default function CharacterDetailPage({ params }: { params: Promise<{ id: 
 
             {energyBalance && (
               <p className="text-xs text-muted-foreground mb-3">
-                Current balance: {energyBalance.totalAvailable} messages
+                {t('detail.currentBalance').replace('{n}', String(energyBalance.totalAvailable))}
               </p>
             )}
 
@@ -653,12 +655,12 @@ export default function CharacterDetailPage({ params }: { params: Promise<{ id: 
                 >
                   {pack.bonusPercent >= 25 && (
                     <span className="text-[9px] bg-primary text-primary-foreground px-1.5 py-0.5 rounded font-medium">
-                      {pack.bonusPercent >= 50 ? "BEST" : "POPULAR"}
+                      {pack.bonusPercent >= 50 ? t('detail.packBest') : t('detail.packPopular')}
                     </span>
                   )}
                   <div className="text-lg font-bold mt-1">{pack.energyAmount}</div>
-                  <div className="text-[10px] text-muted-foreground">messages</div>
-                  <div className="text-xs text-primary font-medium mt-1">{pack.starsPrice} Stars</div>
+                  <div className="text-[10px] text-muted-foreground">{t('detail.packMessages')}</div>
+                  <div className="text-xs text-primary font-medium mt-1">{pack.starsPrice} {t('detail.packStars')}</div>
                 </button>
               ))}
             </div>
@@ -666,7 +668,7 @@ export default function CharacterDetailPage({ params }: { params: Promise<{ id: 
             {isPurchasing && (
               <div className="flex items-center justify-center gap-2 text-xs text-muted-foreground py-2">
                 <Loader2 className="w-3 h-3 animate-spin" />
-                Processing payment...
+                {t('detail.processingPayment')}
               </div>
             )}
           </div>
@@ -678,7 +680,7 @@ export default function CharacterDetailPage({ params }: { params: Promise<{ id: 
         <div className="flex items-center gap-3">
           <div className="flex-1">
             <div className="text-xs text-muted-foreground mb-0.5">
-              {energyBalance ? "Energy" : "Access"}
+              {energyBalance ? t('detail.labelEnergy') : t('detail.labelAccess')}
             </div>
             <div className="text-sm font-semibold flex items-center gap-1">
               {energyBalance ? (
@@ -689,14 +691,14 @@ export default function CharacterDetailPage({ params }: { params: Promise<{ id: 
                     onClick={() => setShowEnergyPacks(true)}
                     className="ml-1 text-xs text-primary hover:underline"
                   >
-                    + Buy
+                    {t('detail.buyMore')}
                   </button>
                 </>
               ) : character.accessLevel === "FREE" ? (
-                <span className="text-success">Free</span>
+                <span className="text-success">{t('detail.free')}</span>
               ) : (
                 <>
-                  <span className="text-primary">Plus Only</span>
+                  <span className="text-primary">{t('detail.plusOnly')}</span>
                   <Lock className="w-3 h-3 text-primary" />
                 </>
               )}
@@ -708,12 +710,12 @@ export default function CharacterDetailPage({ params }: { params: Promise<{ id: 
               className="flex-1 py-3 rounded-xl bg-primary text-primary-foreground font-semibold text-sm flex items-center justify-center gap-2 hover:opacity-90 transition-opacity"
             >
               <Send className="w-4 h-4" />
-              Start Chatting
+              {t('detail.startChatting')}
             </button>
           ) : (
             <div className="flex-1 py-3 rounded-xl bg-muted text-muted-foreground font-semibold text-sm flex items-center justify-center gap-2">
               <Zap className="w-4 h-4" />
-              Bot Not Connected
+              {t('detail.botNotConnected')}
             </div>
           )}
         </div>
