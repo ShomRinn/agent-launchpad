@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, memo, useMemo } from "react"
+import { useState, memo, useMemo, useCallback } from "react"
 import Link from "next/link"
 import useSWR from "swr"
 import {
@@ -111,8 +111,9 @@ const StatsSummary = memo(function StatsSummary({
   )
 })
 
-const CharacterCard = memo(function CharacterCard({ character }: { character: MyCharacter }) {
+const CharacterCard = memo(function CharacterCard({ character, onDelete }: { character: MyCharacter; onDelete: (id: string) => void }) {
   const [showMenu, setShowMenu] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState(false)
   const displayStatus = mapStatus(character.status, character.botStatus)
   const gradient = gradients[character.gradientIndex % gradients.length]
   const initials = getInitials(character.name)
@@ -235,10 +236,23 @@ const CharacterCard = memo(function CharacterCard({ character }: { character: My
                     View in Catalog
                   </Link>
                   <div className="border-t border-border" />
-                  <button className="w-full flex items-center gap-2 px-3 py-2 text-sm text-destructive hover:bg-destructive/10 transition-colors">
-                    <Trash2 className="w-4 h-4" />
-                    Delete
-                  </button>
+                  {confirmDelete ? (
+                    <button
+                      onClick={() => { setShowMenu(false); onDelete(character.id) }}
+                      className="w-full flex items-center gap-2 px-3 py-2 text-sm text-destructive bg-destructive/10 font-medium"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                      Tap to confirm
+                    </button>
+                  ) : (
+                    <button
+                      onClick={() => setConfirmDelete(true)}
+                      className="w-full flex items-center gap-2 px-3 py-2 text-sm text-destructive hover:bg-destructive/10 transition-colors"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                      Delete
+                    </button>
+                  )}
                 </div>
               </>
             )}
@@ -301,7 +315,7 @@ const CreatorTips = memo(function CreatorTips() {
 // ============================================================================
 export default function MyCharactersPage() {
   const { user } = useAuth()
-  const { data, isLoading } = useSWR(
+  const { data, isLoading, mutate } = useSWR(
     user ? '/characters/my' : null,
     fetchMyCharacters,
     { revalidateOnFocus: true },
@@ -310,6 +324,15 @@ export default function MyCharactersPage() {
 
   const characters = data?.characters ?? []
   const totalEarned = summary?.totalEarned ?? 0
+
+  const handleDelete = useCallback(async (id: string) => {
+    try {
+      await apiClient.delete(`/characters/${id}`)
+      mutate()
+    } catch {
+      // silently fail
+    }
+  }, [mutate])
 
   return (
     <div className="min-h-screen bg-background pb-24">
@@ -343,7 +366,7 @@ export default function MyCharactersPage() {
               {characters.length > 0 ? (
                 <div className="space-y-3">
                   {characters.map((character) => (
-                    <CharacterCard key={character.id} character={character} />
+                    <CharacterCard key={character.id} character={character} onDelete={handleDelete} />
                   ))}
                 </div>
               ) : (

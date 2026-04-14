@@ -244,6 +244,9 @@ router.get(
       const limit = Math.min(parseInt(req.query.limit as string) || 20, 100);
       const cursor = req.query.cursor as string | undefined;
 
+      // Expire stale pending invoices before returning history
+      await paymentService.expireStalePendingTransactions(userId);
+
       const where: Record<string, unknown> = { userId };
       if (cursor) {
         where.createdAt = { lt: new Date(cursor) };

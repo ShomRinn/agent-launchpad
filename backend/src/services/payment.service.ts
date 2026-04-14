@@ -774,7 +774,7 @@ class PaymentService {
   /**
    * Mark old PENDING transactions as FAILED so they don't accumulate.
    */
-  private async expireStalePendingTransactions(userId: string): Promise<void> {
+  async expireStalePendingTransactions(userId: string): Promise<void> {
     const cutoff = new Date(Date.now() - PaymentService.INVOICE_TTL_MS);
     const { count } = await prisma.starTransaction.updateMany({
       where: {
