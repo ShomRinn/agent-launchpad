@@ -347,7 +347,7 @@ class MessageHandlerService {
                 `Total available: ${energy.totalAvailable}\n\n` +
                 (energy.totalAvailable < 5 ? `Running low? Buy more energy!` : `You're good to go! 🚀`),
               reply_markup: energy.totalAvailable < 5
-                ? this.buildMiniAppButton('Buy Energy', `/catalog/${characterId}`)
+                ? this.buildMiniAppButton('Buy Energy', `/catalog/${characterId}?buy=energy`)
                 : undefined,
             });
           }
@@ -511,11 +511,6 @@ class MessageHandlerService {
     if (caps.length > 0) {
       lines.push(caps.join(' · '));
       lines.push('');
-    }
-
-    // Creator
-    if (character.creatorName) {
-      lines.push(`Created by @${this.escapeHtml(character.creatorName)}`);
     }
 
     return lines.join('\n');
@@ -822,7 +817,7 @@ class MessageHandlerService {
     query: TgCallbackQuery,
   ): Promise<void> {
     const baseUrl = env.TELEGRAM_MINI_APP_URL || 'http://localhost:3000';
-    const url = `${baseUrl.replace(/\/$/, '')}/catalog/${characterId}`;
+    const url = `${baseUrl.replace(/\/$/, '')}/catalog/${characterId}?buy=energy`;
 
     await answerCallbackQuery(botToken, query.id, {
       text: 'Opening energy purchase page...',
@@ -879,7 +874,7 @@ class MessageHandlerService {
   ): Record<string, unknown> {
     const baseUrl = env.TELEGRAM_MINI_APP_URL || 'http://localhost:3000';
     const profileUrl = `${baseUrl.replace(/\/$/, '')}/catalog/${characterId}`;
-    const energyUrl = `${baseUrl.replace(/\/$/, '')}/catalog/${characterId}`;
+    const energyUrl = `${baseUrl.replace(/\/$/, '')}/catalog/${characterId}?buy=energy`;
 
     return {
       inline_keyboard: [
@@ -1167,7 +1162,7 @@ class MessageHandlerService {
       text:
         `⚡ You've run out of energy to chat with ${characterName}.\n\n` +
         `Buy more energy or wait for your daily free energy to reset!`,
-      reply_markup: this.buildMiniAppButton('Buy Energy', `/catalog/${characterId}`),
+      reply_markup: this.buildMiniAppButton('Buy Energy', `/catalog/${characterId}?buy=energy`),
     });
   }
 

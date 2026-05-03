@@ -1,7 +1,8 @@
 "use client"
 
-import { useState, use, memo, useCallback } from "react"
+import { useState, use, memo, useCallback, useEffect } from "react"
 import Link from "next/link"
+import { useSearchParams } from "next/navigation"
 import {
   ChevronLeft,
   Star,
@@ -220,8 +221,15 @@ export default function CharacterDetailPage({ params }: { params: Promise<{ id: 
   const { balance: energyBalance } = useEnergyBalance(character?.id ?? null)
   const { products } = usePaymentProducts()
   const { purchase, isPurchasing } = usePurchase()
+  const searchParams = useSearchParams()
   const [showAllReviews, setShowAllReviews] = useState(false)
   const [showEnergyPacks, setShowEnergyPacks] = useState(false)
+
+  useEffect(() => {
+    if (searchParams?.get("buy") === "energy") {
+      setShowEnergyPacks(true)
+    }
+  }, [searchParams])
   const [showReviewForm, setShowReviewForm] = useState(false)
   const [reviewRating, setReviewRating] = useState(5)
   const [reviewText, setReviewText] = useState("")

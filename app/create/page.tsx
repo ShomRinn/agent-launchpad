@@ -1967,20 +1967,24 @@ function Step5Launch({
   onBack,
   onPublish,
   onSaveDraft,
+  onPublished,
+  isPublished,
+  botUsername,
 }: {
   data: WizardData
   draftId: string | null
   onBack: () => void
   onPublish: () => Promise<{ botUsername?: string } | void>
   onSaveDraft: () => void
+  onPublished: (botUsername: string | null) => void
+  isPublished: boolean
+  botUsername: string | null
 }) {
   const router = useRouter()
   const { t } = useTranslation()
   const { openTelegramLink } = useTelegram()
   const [isPublishing, setIsPublishing] = useState(false)
-  const [isPublished, setIsPublished] = useState(false)
   const [publishError, setPublishError] = useState<string | null>(null)
-  const [botUsername, setBotUsername] = useState<string | null>(null)
 
   const hasToken = !!data.botToken || data.hasBotToken
   const hasInfo = !!(data.name && data.tagline)
@@ -2012,8 +2016,7 @@ function Step5Launch({
 
     try {
       const result = await onPublish()
-      setBotUsername(result?.botUsername ?? null)
-      setIsPublished(true)
+      onPublished(result?.botUsername ?? null)
     } catch (err) {
       setPublishError(err instanceof Error ? err.message : "Failed to publish. Please try again.")
     } finally {
@@ -2256,6 +2259,8 @@ export default function CreateCharacterPage() {
   const [draftId, setDraftId] = useState<string | null>(editId)
   const [isSaving, setIsSaving] = useState(false)
   const [isLoadingDraft, setIsLoadingDraft] = useState(!!editId)
+  const [isPublished, setIsPublished] = useState(false)
+  const [publishedBotUsername, setPublishedBotUsername] = useState<string | null>(null)
   const [data, setData] = useState<WizardData>({
     botToken: "",
     hasBotToken: false,
@@ -2360,6 +2365,11 @@ export default function CreateCharacterPage() {
     router.push("/my-characters")
   }
 
+  const handlePublished = useCallback((username: string | null) => {
+    setPublishedBotUsername(username)
+    setIsPublished(true)
+  }, [])
+
   if (isLoadingDraft) {
     return (
       <div className="min-h-screen bg-background flex items-center justify-center">
@@ -2373,15 +2383,17 @@ export default function CreateCharacterPage() {
 
   return (
     <div className="min-h-screen bg-background">
-      <WizardHeader
-        step={step}
-        totalSteps={totalSteps}
-        title={stepTitles[step - 1] ?? ""}
-        onBack={handleBack}
-        isSaving={isSaving}
-        canNavigate={!!draftId}
-        onStepClick={(s) => setStep(s)}
-      />
+      {!isPublished && (
+        <WizardHeader
+          step={step}
+          totalSteps={totalSteps}
+          title={stepTitles[step - 1] ?? ""}
+          onBack={handleBack}
+          isSaving={isSaving}
+          canNavigate={!!draftId}
+          onStepClick={(s) => setStep(s)}
+        />
+      )}
 
       {step === 1 && (
         <Step1Basics
@@ -2395,7 +2407,18 @@ export default function CreateCharacterPage() {
       {step === 2 && <Step2Personality data={data} setData={setData} onNext={handleNext} onBack={handleBack} draftId={draftId} />}
       {step === 3 && <Step3Capabilities data={data} setData={setData} onNext={handleNext} onBack={handleBack} draftId={draftId} />}
       {step === 4 && <Step4Rules data={data} setData={setData} onNext={handleNext} onBack={handleBack} draftId={draftId} />}
-      {step === 5 && <Step5Launch data={data} draftId={draftId} onBack={handleBack} onPublish={handlePublish} onSaveDraft={handleSaveDraft} />}
+      {step === 5 && (
+        <Step5Launch
+          data={data}
+          draftId={draftId}
+          onBack={handleBack}
+          onPublish={handlePublish}
+          onSaveDraft={handleSaveDraft}
+          onPublished={handlePublished}
+          isPublished={isPublished}
+          botUsername={publishedBotUsername}
+        />
+      )}
     </div>
   )
 }
