@@ -46,6 +46,7 @@ export interface TelegramContext {
   // App state
   isReady: boolean;
   isExpanded: boolean;
+  isOutsideTelegram: boolean;
   platform: string;
   version: string;
 

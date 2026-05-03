@@ -466,7 +466,7 @@ function Step1Basics({
       if (formData.botToken && charId) {
         try {
           await registerBotToken(charId, formData.botToken)
-          setData({ ...data, hasBotToken: true, botToken: formData.botToken || "" })
+          setData((prev) => ({ ...prev, hasBotToken: true, botToken: formData.botToken || "" }))
         } catch (err) {
           setSubmitError(err instanceof Error ? err.message : "Failed to register bot token. Check the token and try again.")
           return

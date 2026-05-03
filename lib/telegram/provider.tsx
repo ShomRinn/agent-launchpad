@@ -34,6 +34,7 @@ const defaultContext: TelegramContext = {
   initDataUnsafe: null,
   isReady: false,
   isExpanded: false,
+  isOutsideTelegram: false,
   platform: 'unknown',
   version: '0.0',
   theme: null,
@@ -77,6 +78,7 @@ export function TelegramProvider({
   debug = false,
 }: TelegramProviderProps) {
   const [isReady, setIsReady] = useState(false);
+  const [isOutsideTelegram, setIsOutsideTelegram] = useState(false);
   const [user, setUser] = useState<TelegramUser | null>(null);
   const [rawInitData, setRawInitData] = useState<string | null>(null);
   const [initDataUnsafe, setInitDataUnsafe] = useState<Record<string, unknown> | null>(null);
@@ -102,11 +104,41 @@ export function TelegramProvider({
         // Check if we're in Telegram environment
         if (typeof window === 'undefined') return;
 
-        // Initialize the SDK
-        init();
+        // Pre-check: do we have a usable Telegram launch context?
+        // The telegram-web-app.js script injects window.Telegram.WebApp even
+        // OUTSIDE Telegram (it's a client polyfill), so the bridge object's
+        // mere existence is not a reliable signal — initData has to be present.
+        const webApp = (window as unknown as { Telegram?: { WebApp?: { initData?: string } } }).Telegram?.WebApp;
+        const hasInitData = !!(webApp?.initData && webApp.initData.length > 0);
+        const hasHashParams = window.location.hash.includes('tgWebApp');
+        const hasSearchParams = window.location.search.includes('tgWebApp');
+        if (!hasInitData && !hasHashParams && !hasSearchParams) {
+          setIsOutsideTelegram(true);
+          setIsReady(true);
+          return;
+        }
 
-        // Get launch params
-        const launchParams = retrieveLaunchParams();
+        // Initialize the SDK — guard separately so any throw stays inside
+        // this function and doesn't surface as an unhandled error overlay.
+        try {
+          init();
+        } catch (e) {
+          if (debug) console.warn('[Telegram] init() threw:', e);
+        }
+
+        // Get launch params — also guarded; the SDK throws a verbose error
+        // when launch params can't be parsed, which Next.js dev would surface.
+        let launchParams: ReturnType<typeof retrieveLaunchParams> | null = null;
+        try {
+          launchParams = retrieveLaunchParams();
+        } catch (e) {
+          if (debug) console.warn('[Telegram] retrieveLaunchParams() threw:', e);
+        }
+        if (!launchParams) {
+          setIsOutsideTelegram(true);
+          setIsReady(true);
+          return;
+        }
 
         if (debug) {
           console.log('[Telegram] Launch params:', launchParams);
@@ -283,6 +315,8 @@ export function TelegramProvider({
             }
           } catch { /* ignore parse errors */ }
           console.log('[Telegram] Recovered initData after SDK failure');
+        } else {
+          setIsOutsideTelegram(true);
         }
 
         // Still mark as ready for development outside Telegram
@@ -563,6 +597,7 @@ export function TelegramProvider({
       initDataUnsafe,
       isReady,
       isExpanded,
+      isOutsideTelegram,
       platform,
       version,
       theme,
@@ -591,6 +626,7 @@ export function TelegramProvider({
       initDataUnsafe,
       isReady,
       isExpanded,
+      isOutsideTelegram,
       platform,
       version,
       theme,
