@@ -622,7 +622,7 @@ class UserService {
   /**
    * Invalidate user cache
    */
-  private async invalidateUserCache(userId: string): Promise<void> {
+  async invalidateUserCache(userId: string): Promise<void> {
     const user = await prisma.user.findUnique({
       where: { id: userId },
       select: { telegramId: true },

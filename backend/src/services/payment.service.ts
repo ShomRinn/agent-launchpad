@@ -655,25 +655,17 @@ class PaymentService {
       },
     });
 
-    // Credit the energy — per-character if characterId provided, otherwise global bonus
-    if (characterId) {
-      await energyService.addCharacterEnergy(
-        userId,
-        characterId,
-        product.energyAmount,
-        chargeId,
-      );
+    // Energy is a single global pool — credit the user, regardless of which
+    // character page the purchase came from.
+    await energyService.addBonusEnergy(userId, product.energyAmount);
 
-      // Update character revenue stats
+    if (characterId) {
       await prisma.character.update({
         where: { id: characterId },
         data: { totalRevenue: { increment: payment.total_amount } },
       }).catch((err) => logger.error({ err, characterId }, 'Failed to update character revenue'));
 
-      // Track payment event in analytics
       analyticsService.trackPaymentEvent(characterId, userId, 'energy', payment.total_amount).catch(() => {});
-    } else {
-      await energyService.addBonusEnergy(userId, product.energyAmount);
     }
 
     // Send confirmation to user

@@ -60,6 +60,8 @@ export interface AuthUser {
   creatorVerified: boolean;
   isAdultEnabled: boolean;
   createdAt: Date;
+  dailyEnergyUsed: number;
+  bonusEnergy: number;
 }
 
 class AuthService {
@@ -449,6 +451,8 @@ class AuthService {
       creatorVerified: user.creatorVerified,
       isAdultEnabled: user.isAdultEnabled,
       createdAt: user.createdAt,
+      dailyEnergyUsed: user.dailyEnergyUsed,
+      bonusEnergy: user.bonusEnergy,
     };
   }
 }

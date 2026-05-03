@@ -324,8 +324,18 @@ router.post('/verify', authenticateJwt, async (req: Request, res: Response) => {
         id: req.user.id,
         telegramId: req.user.telegramId.toString(),
         username: req.user.username,
+        firstName: req.user.firstName,
+        lastName: req.user.lastName,
+        avatarUrl: req.user.avatarUrl,
+        languageCode: req.user.languageCode,
         isPlus: req.user.isPlus,
+        plusExpiresAt: req.user.plusExpiresAt,
         isCreator: req.user.isCreator,
+        creatorVerified: req.user.creatorVerified,
+        isAdultEnabled: req.user.isAdultEnabled,
+        createdAt: req.user.createdAt,
+        dailyEnergyUsed: req.user.dailyEnergyUsed,
+        bonusEnergy: req.user.bonusEnergy,
       },
     });
   } catch {

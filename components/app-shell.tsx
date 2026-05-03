@@ -100,7 +100,9 @@ export const EnergyPill = memo(function EnergyPill({ current, max }: { current?:
   const isPlusUser = user?.isPlus ?? false
   const dailyMax = max ?? (isPlusUser ? 50 : 10)
   const dailyUsed = user?.dailyEnergyUsed ?? 0
-  const remaining = current ?? Math.max(0, dailyMax - dailyUsed)
+  const dailyRemaining = current ?? Math.max(0, dailyMax - dailyUsed)
+  const bonus = user?.bonusEnergy ?? 0
+  const total = dailyRemaining + bonus
 
   return (
     <Link
@@ -108,7 +110,7 @@ export const EnergyPill = memo(function EnergyPill({ current, max }: { current?:
       className="flex items-center gap-1.5 bg-card rounded-full pl-2 pr-3 py-1 border border-border hover:bg-muted transition-colors"
     >
       <Zap className="w-3.5 h-3.5 text-primary" />
-      <span className="text-xs font-medium">{remaining}/{dailyMax}</span>
+      <span className="text-xs font-medium">{total}</span>
     </Link>
   )
 })

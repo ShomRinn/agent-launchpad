@@ -54,7 +54,9 @@ const EnergyBar = memo(function EnergyBar({
   resetLabel: string
 }) {
   const { t } = useTranslation()
-  const percentage = Math.min(100, (dailyRemaining / dailyMax) * 100)
+  const total = dailyRemaining + bonusEnergy
+  const totalMax = dailyMax + bonusEnergy
+  const percentage = totalMax > 0 ? Math.min(100, (total / totalMax) * 100) : 0
 
   return (
     <div className="bg-card rounded-2xl p-4 border border-border">
@@ -74,13 +76,8 @@ const EnergyBar = memo(function EnergyBar({
         />
       </div>
 
-      <div className="flex items-center justify-between text-xs">
-        <span className="text-muted-foreground">
-          {dailyRemaining} {t('profile.energyOf')} {dailyMax} {t('profile.dailyMessages')}
-        </span>
-        {bonusEnergy > 0 && (
-          <span className="text-primary font-medium">+{bonusEnergy} {t('profile.bonus')}</span>
-        )}
+      <div className="text-xs text-muted-foreground">
+        {total} {t('profile.dailyMessages')}
       </div>
 
       <p className="text-[10px] text-muted-foreground text-center mt-3">

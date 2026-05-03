@@ -5,6 +5,7 @@ import { sendSuccess, sendError, ErrorCodes } from '../../utils/response.js';
 import { validate } from '../../middleware/validate.js';
 import { authenticateJwt, optionalAuth } from '../../middleware/telegramAuth.js';
 import { createChildLogger } from '../../utils/logger.js';
+import { characterCache } from '../../services/cache/character.cache.js';
 
 const logger = createChildLogger('reviews-routes');
 const router: IRouter = Router();
@@ -45,6 +46,12 @@ async function recalculateRating(characterId: string): Promise<void> {
       reviewCount: agg._count,
     },
   });
+
+  // Bust caches so trending / catalog / detail reflect the new rating immediately
+  await Promise.all([
+    characterCache.invalidateCharacter(characterId),
+    characterCache.invalidateAllLists(),
+  ]);
 }
 
 function formatReview(review: {

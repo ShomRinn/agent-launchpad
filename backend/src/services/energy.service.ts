@@ -52,14 +52,15 @@ class EnergyService {
       }
     }
 
+    // Lazy migration: legacy per-character balances are folded into the global
+    // bonus pool so users see the same number everywhere.
+    await this.mergeCharacterEnergyIntoBonus(userId);
+
     // Get user for daily/bonus energy
     const user = await userService.getUserById(userId);
     if (!user) {
       return null;
     }
-
-    // Get character-specific energy
-    const characterEnergy = await this.getCharacterEnergy(userId, characterId);
 
     // Calculate daily energy remaining
     const dailyEnergyRemaining = userService.calculateDailyEnergyRemaining(user);
@@ -67,21 +68,46 @@ class EnergyService {
     const balance: EnergyBalance = {
       userId,
       characterId,
-      characterEnergy: characterEnergy?.balance ?? 0,
+      characterEnergy: 0,
       dailyEnergyRemaining,
       bonusEnergy: user.bonusEnergy,
-      totalAvailable:
-        (characterEnergy?.balance ?? 0) + dailyEnergyRemaining + user.bonusEnergy,
-      canSendMessage:
-        (characterEnergy?.balance ?? 0) > 0 ||
-        dailyEnergyRemaining > 0 ||
-        user.bonusEnergy > 0,
+      totalAvailable: dailyEnergyRemaining + user.bonusEnergy,
+      canSendMessage: dailyEnergyRemaining > 0 || user.bonusEnergy > 0,
     };
 
     // Cache the balance
     await redis.setex(cacheKey, CacheTTL.ENERGY_BALANCE, JSON.stringify(balance));
 
     return balance;
+  }
+
+  /**
+   * One-shot migration that folds any legacy per-character energy balances
+   * into the user's global bonusEnergy pool. Cheap no-op once balances are 0.
+   */
+  private async mergeCharacterEnergyIntoBonus(userId: string): Promise<void> {
+    const agg = await prisma.userCharacterEnergy.aggregate({
+      where: { userId, balance: { gt: 0 } },
+      _sum: { balance: true },
+    });
+    const total = agg._sum.balance ?? 0;
+    if (total <= 0) return;
+
+    await prisma.$transaction([
+      prisma.user.update({
+        where: { id: userId },
+        data: { bonusEnergy: { increment: total } },
+      }),
+      prisma.userCharacterEnergy.updateMany({
+        where: { userId, balance: { gt: 0 } },
+        data: { balance: 0 },
+      }),
+    ]);
+
+    await userService.invalidateUserCache(userId);
+    await energyCache.invalidateUserEnergy(userId);
+
+    logger.info({ userId, migrated: total }, 'Merged per-character energy into bonus');
   }
 
   /**

@@ -340,11 +340,7 @@ class MessageHandlerService {
             await sendMessage(botToken, {
               chat_id: message.chat.id,
               text:
-                `⚡ Your Energy Balance:\n\n` +
-                `Daily energy: ${energy.dailyEnergyRemaining} remaining\n` +
-                `Bonus energy: ${energy.bonusEnergy}\n` +
-                `Character energy: ${energy.characterEnergy}\n` +
-                `Total available: ${energy.totalAvailable}\n\n` +
+                `⚡ Energy: ${energy.totalAvailable}\n\n` +
                 (energy.totalAvailable < 5 ? `Running low? Buy more energy!` : `You're good to go! 🚀`),
               reply_markup: energy.totalAvailable < 5
                 ? this.buildMiniAppButton('Buy Energy', `/catalog/${characterId}?buy=energy`)
@@ -665,8 +661,7 @@ class MessageHandlerService {
     if (energy) {
       await answerCallbackQuery(botToken, query.id, {
         text:
-          `⚡ Energy: ${energy.totalAvailable}\n` +
-          `Daily: ${energy.dailyEnergyRemaining} | Bonus: ${energy.bonusEnergy}`,
+          `⚡ Energy: ${energy.totalAvailable}`,
       });
     } else {
       await answerCallbackQuery(botToken, query.id, {
