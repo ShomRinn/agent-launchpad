@@ -33,6 +33,7 @@ import {
 import { useEnergyBalance, usePurchase, usePaymentProducts, type EnergyProduct } from "@/hooks/use-payments"
 import { useCharacterReviews, useSubmitReview, useVoteReview } from "@/hooks/use-reviews"
 import { useAuth } from "@/lib/telegram/auth"
+import { useTelegram } from "@/lib/telegram/provider"
 import { useTranslation } from "@/lib/i18n"
 
 // ============================================================================
@@ -225,6 +226,7 @@ export default function CharacterDetailPage({ params }: { params: Promise<{ id: 
   const [reviewRating, setReviewRating] = useState(5)
   const [reviewText, setReviewText] = useState("")
   const { user } = useAuth()
+  const { openTelegramLink } = useTelegram()
   const {
     reviews: apiReviews,
     ratingDistribution,
@@ -267,9 +269,9 @@ export default function CharacterDetailPage({ params }: { params: Promise<{ id: 
 
   const handleStartChat = useCallback(() => {
     if (character?.botUsername) {
-      window.open(`https://t.me/${character.botUsername}`, "_blank")
+      openTelegramLink(`https://t.me/${character.botUsername}`)
     }
-  }, [character?.botUsername])
+  }, [character?.botUsername, openTelegramLink])
 
   // Loading
   if (isLoading) return <DetailSkeleton />

@@ -1,5 +1,5 @@
 import { prisma } from '../utils/db.js';
-import type { Genre } from '@prisma/client';
+import { CharacterStatus, type Genre } from '@prisma/client';
 
 // ============================================================================
 // TYPES
@@ -130,10 +130,12 @@ export async function validateCharacter(
       errors.push({ field: 'name', message: 'Name contains inappropriate language' });
     }
 
-    // Uniqueness per creator
-    const existing = await prisma.character.findUnique({
+    // Uniqueness per creator (ignore soft-deleted characters)
+    const existing = await prisma.character.findFirst({
       where: {
-        creatorId_name: { creatorId, name },
+        creatorId,
+        name,
+        status: { not: CharacterStatus.DELETED },
       },
       select: { id: true },
     });
@@ -249,11 +251,12 @@ export async function validateCharacter(
     if (!isValidBotToken(data.botToken)) {
       errors.push({ field: 'botToken', message: 'Invalid bot token format. Expected format: 123456789:ABCdefGHI...' });
     } else {
-      // Check if token is already registered to another character
+      // Check if token is already registered to another (non-deleted) character
       const existingBot = await prisma.character.findFirst({
         where: {
           botToken: data.botToken,
           id: existingCharacterId ? { not: existingCharacterId } : undefined,
+          status: { not: CharacterStatus.DELETED },
         },
         select: { id: true },
       });

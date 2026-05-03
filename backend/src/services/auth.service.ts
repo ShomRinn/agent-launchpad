@@ -76,7 +76,7 @@ class AuthService {
     options: { maxAgeSeconds?: number } = {}
   ): Promise<LoginResult> {
     // Validate and parse initData
-    const { valid, data, error } = validateAndParseInitData(initData, {
+    const { valid, data, error } = await validateAndParseInitData(initData, {
       maxAgeSeconds: options.maxAgeSeconds ?? 86400, // 24 hours default
     });
 

@@ -15,7 +15,7 @@ import { botCache } from './cache/bot.cache.js';
 import { characterCache } from './cache/character.cache.js';
 import { env } from '../config/index.js';
 import { createChildLogger } from '../utils/logger.js';
-import type { BotInstance, BotStatus } from '@prisma/client';
+import { CharacterStatus, type BotInstance, type BotStatus } from '@prisma/client';
 
 const logger = createChildLogger('bot-service');
 
@@ -123,11 +123,12 @@ class BotService {
       throw new BotServiceError('The provided token does not belong to a bot', BotErrorCode.NOT_A_BOT);
     }
 
-    // 4. Check bot is not already registered to another character
+    // 4. Check bot is not already registered to another (non-deleted) character
     const existingByBotId = await prisma.character.findFirst({
       where: {
         botId: BigInt(botUser.id),
         id: { not: characterId },
+        status: { not: CharacterStatus.DELETED },
       },
       select: { id: true, name: true },
     });

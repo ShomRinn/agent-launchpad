@@ -99,7 +99,7 @@ export function authenticateJwt(req: Request, res: Response, next: NextFunction)
  * Middleware to authenticate requests via Telegram initData
  * Use this for initial authentication from Mini App
  */
-export function authenticateTelegram(req: Request, res: Response, next: NextFunction): void {
+export async function authenticateTelegram(req: Request, res: Response, next: NextFunction): Promise<void> {
   const initData = extractInitData(req);
 
   if (!initData) {
@@ -107,7 +107,7 @@ export function authenticateTelegram(req: Request, res: Response, next: NextFunc
     return;
   }
 
-  const { valid, data, error } = validateAndParseInitData(initData, {
+  const { valid, data, error } = await validateAndParseInitData(initData, {
     maxAgeSeconds: 86400, // 24 hours for development flexibility
   });
 

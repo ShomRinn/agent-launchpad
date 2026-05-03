@@ -438,10 +438,17 @@ export function TelegramProvider({
   );
 
   const openTelegramLink = useCallback((url: string) => {
+    // Telegram's `web_app_open_tg_link` expects `path_full` to be the part
+    // AFTER `t.me`, with a leading slash. Passing the whole URL silently fails
+    // and the host falls back to opening it in an external browser tab.
+    const pathFull = url
+      .replace(/^https?:\/\/(?:t\.me|telegram\.me)/i, '')
+      .replace(/^([^/])/, '/$1');
     try {
-      postEvent('web_app_open_tg_link', { path_full: url });
+      postEvent('web_app_open_tg_link', { path_full: pathFull });
     } catch (error) {
       console.error('[Telegram] Failed to open Telegram link:', error);
+      try { window.open(url, '_blank'); } catch { /* ignore */ }
     }
   }, []);
 
@@ -481,8 +488,17 @@ export function TelegramProvider({
           });
         }
 
-        // Fallback: open in browser (dev mode)
-        window.open(url, '_blank');
+        // Fallback for older clients without WebApp.openInvoice — keep the
+        // user inside Telegram by routing through web_app_open_tg_link
+        // instead of dumping them into a browser tab.
+        const pathFull = url
+          .replace(/^https?:\/\/(?:t\.me|telegram\.me)/i, '')
+          .replace(/^([^/])/, '/$1');
+        try {
+          postEvent('web_app_open_tg_link', { path_full: pathFull });
+        } catch {
+          window.open(url, '_blank');
+        }
         return 'cancelled';
       } catch (error) {
         console.error('[Telegram] Failed to open invoice:', error);

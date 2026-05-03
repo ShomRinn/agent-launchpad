@@ -32,6 +32,7 @@ import {
   ImageIcon,
 } from "lucide-react"
 import { apiClient } from "@/lib/telegram/api"
+import { useTelegram } from "@/lib/telegram/provider"
 import { useDebounce } from "@/hooks/use-characters"
 import { useTranslation } from "@/lib/i18n"
 
@@ -1975,6 +1976,7 @@ function Step5Launch({
 }) {
   const router = useRouter()
   const { t } = useTranslation()
+  const { openTelegramLink } = useTelegram()
   const [isPublishing, setIsPublishing] = useState(false)
   const [isPublished, setIsPublished] = useState(false)
   const [publishError, setPublishError] = useState<string | null>(null)
@@ -2053,14 +2055,13 @@ function Step5Launch({
 
         <div className="w-full space-y-3">
           {botUsername && (
-            <a
-              href={`https://t.me/${botUsername}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="w-full py-3 rounded-xl bg-secondary text-secondary-foreground font-semibold text-sm hover:opacity-90 transition-opacity text-center block"
+            <button
+              type="button"
+              onClick={() => openTelegramLink(`https://t.me/${botUsername}`)}
+              className="w-full py-3 rounded-xl bg-secondary text-secondary-foreground font-semibold text-sm hover:opacity-90 transition-opacity text-center"
             >
               Open Bot in Telegram
-            </a>
+            </button>
           )}
           <button
             onClick={handleShare}

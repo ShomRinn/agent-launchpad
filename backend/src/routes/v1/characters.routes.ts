@@ -132,9 +132,11 @@ router.get('/check-name', authenticateJwt, async (req: Request, res: Response) =
       return;
     }
 
-    const existing = await prisma.character.findUnique({
+    const existing = await prisma.character.findFirst({
       where: {
-        creatorId_name: { creatorId: req.user.id, name },
+        creatorId: req.user.id,
+        name,
+        status: { not: CharacterStatus.DELETED },
       },
       select: { id: true },
     });
@@ -712,10 +714,20 @@ router.delete(
         return;
       }
 
+      // Free up unique slots so the user can reuse the same name and bot
+      // for a fresh character. The deleted suffix keeps the original name
+      // recoverable if needed; bot_token/id/username are cleared outright.
       await prisma.character.update({
         where: { id },
-        data: { status: CharacterStatus.DELETED },
+        data: {
+          status: CharacterStatus.DELETED,
+          name: `${character.name}__deleted_${id}`.slice(0, 50),
+          botToken: null,
+          botId: null,
+          botUsername: null,
+        },
       });
+      await prisma.botInstance.delete({ where: { characterId: id } }).catch(() => {});
 
       // Invalidate caches
       await Promise.all([

@@ -347,7 +347,7 @@ class MessageHandlerService {
                 `Total available: ${energy.totalAvailable}\n\n` +
                 (energy.totalAvailable < 5 ? `Running low? Buy more energy!` : `You're good to go! 🚀`),
               reply_markup: energy.totalAvailable < 5
-                ? this.buildMiniAppButton('Buy Energy', `/characters/${characterId}`)
+                ? this.buildMiniAppButton('Buy Energy', `/catalog/${characterId}`)
                 : undefined,
             });
           }
@@ -403,12 +403,12 @@ class MessageHandlerService {
     });
 
     // Send character info card with action buttons
-    const buttons: Array<Array<{ text: string; url?: string; callback_data?: string }>> = [];
+    const buttons: Array<Array<{ text: string; url?: string; callback_data?: string; web_app?: { url: string } }>> = [];
 
     // Mini App button to view full character profile
     const baseUrl = env.TELEGRAM_MINI_APP_URL || 'http://localhost:3000';
     buttons.push([
-      { text: '🌐 Open in App', url: `${baseUrl.replace(/\/$/, '')}/characters/${characterId}` },
+      { text: '🌐 Open in App', web_app: { url: `${baseUrl.replace(/\/$/, '')}/catalog/${characterId}` } },
     ]);
 
     // Action buttons row
@@ -822,7 +822,7 @@ class MessageHandlerService {
     query: TgCallbackQuery,
   ): Promise<void> {
     const baseUrl = env.TELEGRAM_MINI_APP_URL || 'http://localhost:3000';
-    const url = `${baseUrl.replace(/\/$/, '')}/characters/${characterId}`;
+    const url = `${baseUrl.replace(/\/$/, '')}/catalog/${characterId}`;
 
     await answerCallbackQuery(botToken, query.id, {
       text: 'Opening energy purchase page...',
@@ -835,7 +835,7 @@ class MessageHandlerService {
         text: '⚡ Tap below to buy more energy:',
         reply_markup: {
           inline_keyboard: [
-            [{ text: '⚡ Buy Energy', url }],
+            [{ text: '⚡ Buy Energy', web_app: { url } }],
           ],
         },
       }).catch(() => {});
@@ -851,7 +851,7 @@ class MessageHandlerService {
     query: TgCallbackQuery,
   ): Promise<void> {
     const baseUrl = env.TELEGRAM_MINI_APP_URL || 'http://localhost:3000';
-    const url = `${baseUrl.replace(/\/$/, '')}/characters/${characterId}`;
+    const url = `${baseUrl.replace(/\/$/, '')}/catalog/${characterId}`;
 
     await answerCallbackQuery(botToken, query.id, {
       text: 'Opening character profile...',
@@ -863,7 +863,7 @@ class MessageHandlerService {
         text: '🌐 Tap below to view the full profile:',
         reply_markup: {
           inline_keyboard: [
-            [{ text: '🌐 Open Profile', url }],
+            [{ text: '🌐 Open Profile', web_app: { url } }],
           ],
         },
       }).catch(() => {});
@@ -878,14 +878,14 @@ class MessageHandlerService {
     _characterName: string,
   ): Record<string, unknown> {
     const baseUrl = env.TELEGRAM_MINI_APP_URL || 'http://localhost:3000';
-    const profileUrl = `${baseUrl.replace(/\/$/, '')}/characters/${characterId}`;
-    const energyUrl = `${baseUrl.replace(/\/$/, '')}/characters/${characterId}`;
+    const profileUrl = `${baseUrl.replace(/\/$/, '')}/catalog/${characterId}`;
+    const energyUrl = `${baseUrl.replace(/\/$/, '')}/catalog/${characterId}`;
 
     return {
       inline_keyboard: [
         [
-          { text: '🌐 View Profile', url: profileUrl },
-          { text: '⚡ Buy Energy', url: energyUrl },
+          { text: '🌐 View Profile', web_app: { url: profileUrl } },
+          { text: '⚡ Buy Energy', web_app: { url: energyUrl } },
         ],
         [
           { text: '⭐ Rate Character', callback_data: 'rate_start' },
@@ -1167,7 +1167,7 @@ class MessageHandlerService {
       text:
         `⚡ You've run out of energy to chat with ${characterName}.\n\n` +
         `Buy more energy or wait for your daily free energy to reset!`,
-      reply_markup: this.buildMiniAppButton('Buy Energy', `/characters/${characterId}`),
+      reply_markup: this.buildMiniAppButton('Buy Energy', `/catalog/${characterId}`),
     });
   }
 
@@ -1176,12 +1176,14 @@ class MessageHandlerService {
     path: string,
   ): Record<string, unknown> {
     const baseUrl = env.TELEGRAM_MINI_APP_URL || `http://localhost:3000`;
+    // `web_app` (not `url`) launches the page as a Telegram Mini App so the
+    // SDK / initData / Stars sheet all work. Telegram requires HTTPS here.
     return {
       inline_keyboard: [
         [
           {
             text,
-            url: `${baseUrl.replace(/\/$/, '')}${path}`,
+            web_app: { url: `${baseUrl.replace(/\/$/, '')}${path}` },
           },
         ],
       ],

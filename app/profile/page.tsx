@@ -25,6 +25,7 @@ import {
 import { BottomNav } from "@/components/app-shell"
 import { apiClient } from "@/lib/telegram/api"
 import { useAuth } from "@/lib/telegram/auth"
+import { useTelegram } from "@/lib/telegram/provider"
 import {
   usePaymentProducts,
   usePlusStatus,
@@ -346,6 +347,7 @@ const LANGUAGES = [
 function SettingsSection() {
   const { t } = useTranslation()
   const { theme, setTheme, language, setLanguage } = useSettings()
+  const { openTelegramLink } = useTelegram()
   const [showLangPicker, setShowLangPicker] = useState(false)
   const [notifications, setNotifications] = useState(() => {
     if (typeof window !== "undefined") {
@@ -465,13 +467,17 @@ function SettingsSection() {
       <div>
         <h3 className="text-xs text-muted-foreground font-medium mb-2 px-1">{t('profile.support')}</h3>
         <div className="bg-card rounded-2xl border border-border overflow-hidden divide-y divide-border">
-          <a href="https://t.me/AgentLaunchpadBot" target="_blank" rel="noopener noreferrer" className="w-full flex items-center justify-between p-3 hover:bg-muted/50 transition-colors">
+          <button
+            type="button"
+            onClick={() => openTelegramLink("https://t.me/AgentLaunchpadBot")}
+            className="w-full flex items-center justify-between p-3 hover:bg-muted/50 transition-colors text-left"
+          >
             <div className="flex items-center gap-3">
               <HelpCircle className="w-4 h-4 text-muted-foreground" />
               <span className="text-sm">{t('profile.helpCenter')}</span>
             </div>
             <ChevronRight className="w-4 h-4 text-muted-foreground" />
-          </a>
+          </button>
           <Link href="/terms" className="w-full flex items-center justify-between p-3 hover:bg-muted/50 transition-colors">
             <div className="flex items-center gap-3">
               <FileText className="w-4 h-4 text-muted-foreground" />
