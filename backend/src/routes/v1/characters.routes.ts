@@ -17,6 +17,8 @@ import {
 } from '../../services/image.service.js';
 import { uploadFile, generateKey } from '../../utils/storage.js';
 import { analyticsService } from '../../services/analytics.service.js';
+import { botService } from '../../services/bot.service.js';
+import { decrypt } from '../../utils/encryption.js';
 
 const logger = createChildLogger('characters-routes');
 const router: IRouter = Router();
@@ -1080,6 +1082,16 @@ router.post(
         characterCache.invalidateCreatorCharacters(req.user.id),
       ]);
 
+      // If a bot is registered, also push the new avatar as the bot's photo.
+      // Non-fatal — avatar upload should still succeed if Telegram rejects.
+      if (character.botToken) {
+        botService
+          .pushAvatarToTelegram(decrypt(character.botToken), id, avatarUrl)
+          .catch((error) => {
+            logger.warn({ error, characterId: id }, 'Failed to push avatar to bot (non-critical)');
+          });
+      }
+
       sendSuccess(res, {
         avatarUrl: updated.avatarUrl,
         thumbnailUrl: updated.thumbnailUrl,
@@ -1132,6 +1144,15 @@ router.delete(
         characterCache.invalidateCharacter(id),
         characterCache.invalidateCreatorCharacters(req.user.id),
       ]);
+
+      // Mirror the removal on the bot's Telegram profile if a bot is registered.
+      if (character.botToken) {
+        botService
+          .clearTelegramAvatar(decrypt(character.botToken), id)
+          .catch((error) => {
+            logger.warn({ error, characterId: id }, 'Failed to clear bot photo (non-critical)');
+          });
+      }
 
       sendSuccess(res, { message: 'Avatar removed' });
     } catch (error) {

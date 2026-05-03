@@ -161,6 +161,27 @@ export async function setMyDescription(token: string, description: string): Prom
   });
 }
 
+/**
+ * Set the bot's profile photo (Bot API 9.4+, Feb 2026).
+ *
+ * Telegram requires the file as JPEG, multipart upload, and the `photo`
+ * JSON field references the attached binary via `attach://<name>`.
+ */
+export async function setMyProfilePhoto(token: string, jpegBuffer: Buffer): Promise<boolean> {
+  const formData = new FormData();
+  const attachName = 'profile_photo';
+  formData.append('photo', JSON.stringify({ type: 'static', photo: `attach://${attachName}` }));
+  formData.append(attachName, new Blob([jpegBuffer], { type: 'image/jpeg' }), 'avatar.jpg');
+  return callApiMultipart<boolean>(token, 'setMyProfilePhoto', formData);
+}
+
+/**
+ * Remove the bot's profile photo (Bot API 9.4+, Feb 2026).
+ */
+export async function removeMyProfilePhoto(token: string): Promise<boolean> {
+  return callApi<boolean>(token, 'removeMyProfilePhoto', {});
+}
+
 // ============================================================================
 // MESSAGING API
 // ============================================================================

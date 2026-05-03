@@ -1,4 +1,7 @@
 import crypto from 'crypto';
+import { promises as fs } from 'fs';
+import path from 'path';
+import sharp from 'sharp';
 import { prisma } from '../utils/db.js';
 import { encrypt, decrypt } from '../utils/encryption.js';
 import {
@@ -8,6 +11,8 @@ import {
   setMyCommands,
   setMyDescription,
   setMyShortDescription,
+  setMyProfilePhoto,
+  removeMyProfilePhoto,
   TelegramBotApiError,
   type TgBotUser,
 } from '../utils/telegram-bot.js';
@@ -195,6 +200,13 @@ class BotService {
       );
     } catch (error) {
       logger.warn({ error, characterId }, 'Failed to set bot description (non-critical)');
+    }
+
+    // 9b. Push character avatar to Telegram as the bot's profile photo
+    if (character.avatarUrl) {
+      await this.pushAvatarToTelegram(rawToken, characterId, character.avatarUrl).catch((error) => {
+        logger.warn({ error, characterId }, 'Failed to set bot profile photo (non-critical)');
+      });
     }
 
     // 10. Update character and create/update BotInstance in a transaction
@@ -433,6 +445,45 @@ class BotService {
       .update(`webhook:${characterId}`)
       .digest('hex')
       .slice(0, 64);
+  }
+
+  /**
+   * Read a character's avatar from local storage, convert to JPEG (Telegram
+   * requires JPEG for setMyProfilePhoto), and push it as the bot's avatar.
+   *
+   * Public so the avatar-upload route can refresh the bot photo when the
+   * creator changes the avatar after registration.
+   */
+  async pushAvatarToTelegram(
+    rawToken: string,
+    characterId: string,
+    avatarUrl: string,
+  ): Promise<void> {
+    if (!avatarUrl.startsWith('/uploads/')) {
+      logger.debug({ characterId, avatarUrl }, 'Avatar is remote (CDN/S3), skipping bot photo push');
+      return;
+    }
+
+    const localPath = path.resolve('uploads', avatarUrl.replace(/^\/uploads\//, ''));
+    const fileBuffer = await fs.readFile(localPath);
+    // Telegram only accepts JPEG for static profile photos; our stored avatar
+    // is WebP. Convert + flatten so transparent regions become white instead
+    // of black (Telegram doesn't honor PNG-style alpha here).
+    const jpegBuffer = await sharp(fileBuffer)
+      .flatten({ background: { r: 255, g: 255, b: 255 } })
+      .jpeg({ quality: 90 })
+      .toBuffer();
+    await setMyProfilePhoto(rawToken, jpegBuffer);
+    logger.info({ characterId }, 'Bot profile photo updated');
+  }
+
+  /**
+   * Pull a character's avatar from the bot's Telegram profile.
+   * Used when the creator removes the avatar in our app.
+   */
+  async clearTelegramAvatar(rawToken: string, characterId: string): Promise<void> {
+    await removeMyProfilePhoto(rawToken);
+    logger.info({ characterId }, 'Bot profile photo removed');
   }
 }
 

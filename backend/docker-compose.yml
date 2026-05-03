@@ -16,6 +16,11 @@ services:
       - REDIS_URL=redis://redis:6379
       - JWT_SECRET=development-secret-key-change-in-production
       - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN}
+    volumes:
+      # Persist uploaded character avatars across container rebuilds.
+      # Without this, every `docker compose build` wipes the in-container
+      # /app/uploads directory, leaving DB rows pointing at dead files.
+      - ./uploads:/app/uploads
     depends_on:
       postgres:
         condition: service_healthy
