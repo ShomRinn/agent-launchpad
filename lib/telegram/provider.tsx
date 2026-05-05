@@ -130,7 +130,7 @@ export function TelegramProvider({
         // when launch params can't be parsed, which Next.js dev would surface.
         let launchParams: ReturnType<typeof retrieveLaunchParams> | null = null;
         try {
-          launchParams = retrieveLaunchParams();
+          launchParams = retrieveLaunchParams(true);
         } catch (e) {
           if (debug) console.warn('[Telegram] retrieveLaunchParams() threw:', e);
         }
