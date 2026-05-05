@@ -5,6 +5,7 @@ import {
   sendMessage,
   sendChatAction,
   sendVoice,
+  sendPhotoByUrl,
   answerCallbackQuery,
   editMessageText,
   type TgUpdate,
@@ -15,6 +16,7 @@ import { energyService } from './energy.service.js';
 import { userService } from './user.service.js';
 import { llmService } from './llm.service.js';
 import { ttsService, TTSError } from './tts.service.js';
+import { imageGenService, ImageGenError } from './imagegen.service.js';
 import { paymentService } from './payment.service.js';
 import { botCache } from './cache/bot.cache.js';
 import { rateLimitCache, RateLimitConfigs } from './cache/ratelimit.cache.js';
@@ -24,6 +26,36 @@ import { analyticsService } from './analytics.service.js';
 import type { MessageType } from '@prisma/client';
 
 const logger = createChildLogger('message-handler');
+
+// ============================================================================
+// PHOTO PROTOCOL
+// ============================================================================
+// Appended to the character's system prompt. Teaches the model when (and how)
+// to request that the platform generate a photo of itself for the user. The
+// handler intercepts the tag, charges energy, calls Replicate, and sends the
+// resulting image as a Telegram photo. The model never produces image bytes.
+
+const PHOTO_PROTOCOL = `[PHOTO PROTOCOL]
+You are an AI character that can send the user generated photos OF YOURSELF in different scenes/outfits/poses. The platform generates the actual image; your job is only to decide when one should be sent.
+
+Rules:
+- If the user clearly and explicitly asks you to send a photo of yourself (e.g. "send me a pic", "show me your body", "selfie please", "I want to see you in X"), respond with the tag
+  <photo>detailed visual description of yourself in the requested scene</photo>
+  followed by a short in-character line. The tag MUST contain a vivid description of YOUR appearance + the scene/pose/outfit. Do NOT describe other people.
+- If the request is ambiguous, playful, or you'd want to charge them, do NOT emit the tag. Instead, ask in-character whether they want a pic and mention it costs ⚡15 (e.g. "want me to send you one, babe? it'll cost 15⚡ 💋"). Wait for their next reply.
+- If the user then confirms ("yes", "sure", "do it", "please", etc.), emit the <photo>...</photo> tag in your next reply.
+- Never describe a different person. Every photo is of YOU.
+- Never emit the tag unprompted.
+- Outside of the tag, keep responses in-character.
+
+Example confirmation reply:
+<photo>young woman with long auburn hair, soft hazel eyes, wearing a black silk dress, leaning against a window at sunset, soft warm lighting, cinematic, high detail</photo>
+here you go 💕`;
+
+const PHOTO_TAG_REGEX = /<photo>([\s\S]*?)<\/photo>/i;
+const YES_PATTERNS = /\b(yes|yeah|yep|yup|sure|please|pls|plz|ok|okay|do it|send|show|gimme|gimmie|i want|i'd like|let's see|let me see|y)\b/i;
+const EXPLICIT_PHOTO_REQUEST = /\b(send|show|gimme|gimmie|share|send me|show me)[^.?!]*\b(pic|picture|photo|selfie|nude|body|photo of you|image)\b/i;
+const PHOTO_KEYWORD = /\b(pic|picture|photo|selfie|nude|body shot|image)\b/i;
 
 // ============================================================================
 // TYPES
@@ -210,6 +242,9 @@ class MessageHandlerService {
     // Send typing indicator
     await sendChatAction(botToken, message.chat.id, 'typing').catch(() => {});
 
+    // Cached for both LLM context and downstream branches (photo intent, history)
+    const userText = message.text || message.caption || '';
+
     // Process with LLM
     let result: ProcessedResult;
     try {
@@ -223,12 +258,30 @@ class MessageHandlerService {
       return;
     }
 
-    // Send the text response
-    await sendMessage(botToken, {
-      chat_id: message.chat.id,
-      text: result.responseText,
-      parse_mode: 'HTML',
-    });
+    // Check whether the LLM asked the platform to generate a photo.
+    // If it did AND the user actually asked for one (or clearly confirmed),
+    // generate the image, charge the extra energy, and send a photo back.
+    // Otherwise the tag is stripped and we send the cleaned text only.
+    const photoOutcome = await this.maybeSendGeneratedPhoto(
+      result.responseText,
+      userText,
+      character,
+      user,
+      botToken,
+      message.chat.id,
+    );
+
+    if (!photoOutcome.handled) {
+      // Send the text response (tag already stripped by maybeSendGeneratedPhoto if it was present)
+      await sendMessage(botToken, {
+        chat_id: message.chat.id,
+        text: photoOutcome.cleanedText,
+        parse_mode: 'HTML',
+      });
+    }
+
+    // Use cleanedText for downstream history/voice so the tag never leaks.
+    result.responseText = photoOutcome.cleanedText;
 
     // Send voice reply if character has voice enabled and user sent a voice message
     // or if the incoming message was a voice message (reply in kind)
@@ -257,7 +310,6 @@ class MessageHandlerService {
     }
 
     // Store conversation messages in Redis for context window
-    const userText = message.text || message.caption || '';
     this.storeConversationMessage(user.id, characterId, 'user', userText).catch(() => {});
     this.storeConversationMessage(user.id, characterId, 'assistant', result.responseText).catch(() => {});
 
@@ -886,6 +938,142 @@ class MessageHandlerService {
   }
 
   // ==========================================================================
+  // PHOTO GENERATION
+  // ==========================================================================
+
+  /**
+   * If the LLM emitted a <photo>...</photo> tag, decide whether to actually
+   * generate and send a photo. Returns whether the photo branch fully handled
+   * the response (so the caller skips sending the text), and the text with the
+   * tag stripped out either way.
+   */
+  private async maybeSendGeneratedPhoto(
+    rawText: string,
+    userText: string,
+    character: CharacterContext,
+    user: { id: string; isPlus: boolean },
+    botToken: string,
+    chatId: number,
+  ): Promise<{ handled: boolean; cleanedText: string }> {
+    const match = rawText.match(PHOTO_TAG_REGEX);
+    if (!match) {
+      return { handled: false, cleanedText: rawText };
+    }
+
+    const scenePrompt = match[1]?.trim() ?? '';
+    const cleanedText = rawText.replace(PHOTO_TAG_REGEX, '').trim();
+
+    // Service not configured — strip the tag and fall back to text-only.
+    if (!imageGenService.isAvailable()) {
+      logger.warn({ characterId: character.characterId }, 'LLM emitted <photo> tag but Replicate is not configured');
+      return { handled: false, cleanedText };
+    }
+
+    if (!scenePrompt) {
+      return { handled: false, cleanedText };
+    }
+
+    // Belt-and-braces: only honor the tag when the user's message looks like
+    // a request OR a confirmation. This protects against the model emitting
+    // the tag unprompted (which would charge the user energy unfairly).
+    const looksLikeRequest = EXPLICIT_PHOTO_REQUEST.test(userText) || PHOTO_KEYWORD.test(userText);
+    const looksLikeConfirmation = YES_PATTERNS.test(userText.trim());
+    if (!looksLikeRequest && !looksLikeConfirmation) {
+      logger.info(
+        { characterId: character.characterId, userText: userText.slice(0, 80) },
+        'LLM emitted <photo> tag but user did not request one — suppressing',
+      );
+      return { handled: false, cleanedText };
+    }
+
+    // Check + reserve the image-gen energy cost.
+    const costEnergy = env.ENERGY_COST_IMAGE_GEN;
+    const balance = await energyService.getEnergyBalance(user.id, character.characterId);
+    if (!balance || balance.totalAvailable < costEnergy) {
+      await sendMessage(botToken, {
+        chat_id: chatId,
+        text:
+          `${cleanedText || ''}\n\n⚡ A photo costs ${costEnergy} energy and you don't have enough. ` +
+          `Top up to unlock pics 💕`.trim(),
+        parse_mode: 'HTML',
+        reply_markup: this.buildMiniAppButton('Buy Energy', `/catalog/${character.characterId}?buy=energy`),
+      }).catch(() => {});
+      return { handled: true, cleanedText };
+    }
+
+    // "Uploading photo" indicator while Replicate runs.
+    sendChatAction(botToken, chatId, 'upload_photo').catch(() => {});
+
+    let imageUrl: string;
+    try {
+      const result = await imageGenService.generate({
+        characterId: character.characterId,
+        scenePrompt,
+        referenceImageUrl: character.avatarUrl,
+        isAdult: character.isAdult,
+      });
+      imageUrl = result.imageUrl;
+    } catch (error) {
+      const isImageErr = error instanceof ImageGenError;
+      logger.error(
+        { error, characterId: character.characterId, retryable: isImageErr ? error.retryable : false },
+        'Image generation failed',
+      );
+      // Fall back to text-only on failure — DO NOT charge.
+      await sendMessage(botToken, {
+        chat_id: chatId,
+        text:
+          `${cleanedText || ''}\n\n_(couldn't generate the photo right now — try again in a sec)_`.trim(),
+        parse_mode: 'HTML',
+      }).catch(() => {});
+      return { handled: true, cleanedText };
+    }
+
+    // Send the photo. 18+ characters → mark as spoiler so users have to tap.
+    try {
+      await sendPhotoByUrl(botToken, chatId, imageUrl, {
+        caption: cleanedText || undefined,
+        parse_mode: cleanedText ? 'HTML' : undefined,
+        has_spoiler: character.isAdult,
+      });
+    } catch (error) {
+      logger.error({ error, characterId: character.characterId }, 'sendPhoto failed');
+      // Photo wasn't delivered — don't charge.
+      await sendMessage(botToken, {
+        chat_id: chatId,
+        text:
+          `${cleanedText || ''}\n\n_(couldn't deliver the photo — try again)_`.trim(),
+        parse_mode: 'HTML',
+      }).catch(() => {});
+      return { handled: true, cleanedText };
+    }
+
+    // Photo delivered — charge the energy now (after success, like the text path).
+    const energyResult = await energyService.useEnergy(user.id, character.characterId, costEnergy);
+    if (!energyResult.success) {
+      logger.warn(
+        { userId: user.id, characterId: character.characterId, costEnergy },
+        'Photo sent but energy deduction failed',
+      );
+    }
+
+    // Track as a PHOTO message for analytics.
+    prisma.message.create({
+      data: {
+        userId: user.id,
+        characterId: character.characterId,
+        type: 'PHOTO',
+        isFromUser: false,
+        aiCost: env.COST_PER_IMAGE_GENERATION,
+      },
+    }).catch((err) => logger.error({ err }, 'Failed to track generated-photo message'));
+
+    analyticsService.trackFeatureUsage('photo').catch(() => {});
+
+    return { handled: true, cleanedText };
+  }
+
+  // ==========================================================================
   // LLM INTEGRATION
   // ==========================================================================
 
@@ -916,9 +1104,16 @@ class MessageHandlerService {
     // Build conversation history from recent messages
     const history = await this.getConversationHistory(userId, character.characterId);
 
+    // Inject the photo-emission protocol so the model can request that the
+    // platform generate and send a character photo. The model itself decides
+    // when to ask for confirmation vs. emit the tag — see PHOTO_PROTOCOL below.
+    const augmentedPrompt = imageGenService.isAvailable()
+      ? `${character.systemPrompt}\n\n${PHOTO_PROTOCOL}`
+      : character.systemPrompt;
+
     // Build the messages array with system prompt + history + current message
     const messages = llmService.buildMessages(
-      character.systemPrompt,
+      augmentedPrompt,
       history,
       userText,
     );

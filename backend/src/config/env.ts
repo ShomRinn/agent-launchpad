@@ -51,6 +51,10 @@ const envSchema = z.object({
 
   // Image Generation
   DALLE_API_KEY: z.string().optional(),
+  REPLICATE_API_TOKEN: z.string().optional(),
+  IMAGE_GEN_MODEL: z.string().default('black-forest-labs/flux-redux-dev'),
+  IMAGE_GEN_MODEL_NSFW: z.string().default('lucataco/realistic-vision-v5.1'),
+  ENERGY_COST_IMAGE_GEN: z.coerce.number().default(15),
 
   // S3/R2 Storage
   S3_BUCKET: z.string().optional(),

@@ -320,6 +320,33 @@ export async function editMessageReplyMarkup(
   });
 }
 
+export interface SendPhotoOptions {
+  caption?: string;
+  parse_mode?: 'HTML' | 'Markdown' | 'MarkdownV2';
+  reply_to_message_id?: number;
+  has_spoiler?: boolean;
+}
+
+/**
+ * Send a photo by URL. Telegram fetches the image directly from the URL,
+ * so this avoids re-uploading the bytes via the bot.
+ */
+export async function sendPhotoByUrl(
+  token: string,
+  chatId: number | string,
+  photoUrl: string,
+  options?: SendPhotoOptions,
+): Promise<TgMessage> {
+  return callApi<TgMessage>(token, 'sendPhoto', {
+    chat_id: chatId,
+    photo: photoUrl,
+    caption: options?.caption,
+    parse_mode: options?.parse_mode,
+    reply_to_message_id: options?.reply_to_message_id,
+    has_spoiler: options?.has_spoiler,
+  });
+}
+
 /**
  * Send a voice message (OGG/Opus audio file).
  */
