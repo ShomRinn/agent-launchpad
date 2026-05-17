@@ -178,10 +178,11 @@ router.get(
         visibility: Visibility.PUBLIC,
       };
 
-      // Adult content
-      if (!req.user?.isAdultEnabled) {
-        where.isAdult = false;
-      } else if (query.isAdult !== undefined) {
+      // Adult content visibility — the platform is 18+ globally, so the
+      // per-user opt-in gate was just hiding content from everyone by default.
+      // We only honor the explicit ?isAdult= query filter if the caller wants
+      // to narrow the listing one way or the other.
+      if (query.isAdult !== undefined) {
         where.isAdult = query.isAdult;
       }
 
@@ -342,10 +343,8 @@ router.get('/trending', optionalAuth, async (req: Request, res: Response) => {
         visibility: Visibility.PUBLIC,
       };
 
-      if (!req.user?.isAdultEnabled) {
-        where.isAdult = false;
-      }
-
+      // Adult-content opt-in was removed from listings — the platform is 18+
+      // globally so the per-user gate gave no value and just hid the catalog.
       const characters = await prisma.character.findMany({
         where,
         orderBy: [{ totalMessages: 'desc' }, { avgRating: 'desc' }],
@@ -530,11 +529,9 @@ router.get('/:id', optionalAuth, async (req: Request<{ id: string }>, res: Respo
       return;
     }
 
-    // Check adult content (owners can always access their own characters)
-    if (character.isAdult && !isOwner && !req.user?.isAdultEnabled) {
-      sendError(res, ErrorCodes.FORBIDDEN, 'Adult content access not enabled', 403);
-      return;
-    }
+    // Adult-content opt-in gate was removed — the platform is 18+ globally
+    // and every user has already implicitly consented by signing up. Detail
+    // pages are now reachable for every character regardless of is_adult.
 
     // Check if user has favorited
     let isFavorited = false;
