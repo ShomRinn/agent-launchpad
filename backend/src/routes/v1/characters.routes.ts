@@ -775,12 +775,19 @@ router.post(
         return;
       }
 
-      const publishableStatuses: CharacterStatus[] = [CharacterStatus.DRAFT, CharacterStatus.PAUSED];
+      // PUBLISHED is in the allowlist so creators can edit a live character
+      // and re-publish it — re-runs validation and bumps publishedAt, no-op on
+      // status. ARCHIVED / DELETED are still rejected.
+      const publishableStatuses: CharacterStatus[] = [
+        CharacterStatus.DRAFT,
+        CharacterStatus.PAUSED,
+        CharacterStatus.PUBLISHED,
+      ];
       if (!publishableStatuses.includes(character.status)) {
         sendError(
           res,
           ErrorCodes.BAD_REQUEST,
-          `Cannot publish a character with status "${character.status}". Only DRAFT or PAUSED characters can be published.`,
+          `Cannot publish a character with status "${character.status}".`,
           400
         );
         return;

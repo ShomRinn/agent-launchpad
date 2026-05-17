@@ -4,7 +4,7 @@ FROM node:20-alpine AS builder
 WORKDIR /app
 
 # Install pnpm
-RUN corepack enable && corepack prepare pnpm@latest --activate
+RUN corepack enable && corepack prepare pnpm@10.14.0 --activate
 
 # Copy package files
 COPY package.json pnpm-lock.yaml* ./
@@ -28,8 +28,10 @@ FROM node:20-alpine AS production
 
 WORKDIR /app
 
-# Install pnpm
-RUN corepack enable && corepack prepare pnpm@latest --activate
+# Install pnpm + ffmpeg (used by tts.service to transcode ElevenLabs MP3 →
+# OGG/Opus so Telegram renders the audio as a voice note with a waveform).
+RUN corepack enable && corepack prepare pnpm@10.14.0 --activate && \
+    apk add --no-cache ffmpeg
 
 # Create non-root user
 RUN addgroup -g 1001 -S nodejs && \

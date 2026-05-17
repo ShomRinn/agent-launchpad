@@ -52,10 +52,33 @@ Example confirmation reply:
 <photo>young woman with long auburn hair, soft hazel eyes, wearing a black silk dress, leaning against a window at sunset, soft warm lighting, cinematic, high detail</photo>
 here you go 💕`;
 
+// Appended to the system prompt when the character has voice + TTS is wired up.
+// The handler decides at runtime whether to actually convert the reply to audio
+// (based on the user's intent); the LLM's only job is to NOT deny voice capability,
+// since previously it defaulted to "I can only chat via text" even though the
+// platform was synthesizing audio behind its back.
+const VOICE_PROTOCOL = `[VOICE PROTOCOL]
+You can send voice messages. If the user asks for a voice reply (in any language), respond naturally as if speaking aloud — the platform converts your text reply to audio automatically. Do NOT say things like "I can only communicate via text" or "I can't send voice messages" — those statements are false. Just answer the user normally; if they asked for voice, your reply will be delivered as audio. Keep replies concise enough to listen to (a few sentences, not multiple paragraphs). Avoid stage directions like *laughs* or *smiles* in voice replies — they get read aloud literally and sound strange.`;
+
 const PHOTO_TAG_REGEX = /<photo>([\s\S]*?)<\/photo>/i;
-const YES_PATTERNS = /\b(yes|yeah|yep|yup|sure|please|pls|plz|ok|okay|do it|send|show|gimme|gimmie|i want|i'd like|let's see|let me see|y)\b/i;
-const EXPLICIT_PHOTO_REQUEST = /\b(send|show|gimme|gimmie|share|send me|show me)[^.?!]*\b(pic|picture|photo|selfie|nude|body|photo of you|image)\b/i;
-const PHOTO_KEYWORD = /\b(pic|picture|photo|selfie|nude|body shot|image)\b/i;
+// Confirmation words. English uses \b boundaries; Cyrillic patterns don't
+// because \w in JS regex is ASCII-only (a word boundary never matches next
+// to a Cyrillic char). Same trick used in VOICE_REQUEST.
+// Confirmation patterns. English uses \b. Russian uses (?:^|\s|[!?.,])…(?:$|\s|[!?.,])
+// because \b in JS regex is ASCII-only and never matches adjacent to Cyrillic.
+const YES_PATTERNS = /\b(yes|yeah|yep|yup|sure|please|pls|plz|ok|okay|do it|send|show|gimme|gimmie|i want|i'd like|let's see|let me see|y)\b|(?:^|[\s!?.,])(да|давай|конечно|хочу|ага|угу|ок|окей|валяй|жги|можно|можешь)(?:$|[\s!?.,])/i;
+const EXPLICIT_PHOTO_REQUEST = /\b(send|show|gimme|gimmie|share|send me|show me)[^.?!]*\b(pic|picture|photo|selfie|nude|body|photo of you|image)\b|(скинь|пришли|покажи|отправь|кинь)[^.?!]*?(фотк|фото|селфи|пикч|снимок|картинк)/i;
+const PHOTO_KEYWORD = /\b(pic|picture|photo|selfie|nude|body shot|image)\b|фотк[а-яё]*|селфи|пикч[а-яё]*|снимок|картинк[а-яё]*/i;
+// Matches the bot's own "want me to send you a pic? costs N energy" question —
+// used to detect that we're awaiting a photo confirmation from the user.
+const PHOTO_CONFIRM_ASK = /(want.{0,30}(pic|photo|selfie|one)|cost.{0,15}(15|⚡)|хочешь.{0,30}(фотк|фото|пик|селфи|увидеть)|будет стоить.{0,15}(15|⚡))/i;
+// Detects when the user asks (in text) for a voice/audio reply — so the bot can
+// respond with TTS audio even though the inbound message was text. English +
+// Russian forms. "voice" alone (e.g. "I love your voice") deliberately does not
+// match — we require it paired with message/note/reply or a verb like "send".
+// Note: no \b around Cyrillic patterns — \w in JS regex is ASCII-only, so \b
+// would never match adjacent to Cyrillic characters.
+const VOICE_REQUEST = /\b(voice\s+(message|msg|note|memo|reply|response|recording)|audio\s+(message|msg|reply|response)|send(\s+me)?(\s+a)?\s+(voice|audio)|read\s+(it\s+)?aloud|say\s+(it\s+)?out\s+loud)\b|голосов[а-яё]*|аудио[а-яё\s-]*сообщ[а-яё]*/i;
 
 // ============================================================================
 // TYPES
@@ -90,6 +113,7 @@ interface ProcessedResult {
   outputTokens: number;
   responseTimeMs: number;
   model: string;
+  isFallback: boolean;
 }
 
 // ============================================================================
@@ -258,6 +282,41 @@ class MessageHandlerService {
       return;
     }
 
+    // Safety net: when the previous bot turn asked for photo confirmation and
+    // the user just confirmed, but the LLM didn't emit a <photo> tag this turn
+    // (Euryale sometimes hallucinates "here you go!" instead of actually
+    // emitting the tag), force-inject the tag using the user's original photo
+    // request as the scene prompt — so the photo actually gets generated.
+    if (
+      !result.isFallback &&
+      !PHOTO_TAG_REGEX.test(result.responseText) &&
+      YES_PATTERNS.test(userText.trim()) &&
+      imageGenService.isAvailable()
+    ) {
+      const recent = await this.getConversationHistory(user.id, characterId);
+      const prevAssistant = [...recent].reverse().find((m) => m.role === 'assistant');
+      const askedAboutPhoto = !!prevAssistant && PHOTO_CONFIRM_ASK.test(prevAssistant.content);
+      if (askedAboutPhoto) {
+        // Find the user's original photo request earlier in the history.
+        const originalRequest = [...recent].reverse().find(
+          (m) => m.role === 'user' && (PHOTO_KEYWORD.test(m.content) || EXPLICIT_PHOTO_REQUEST.test(m.content)),
+        );
+        // Build a proper English visual prompt — image models are English-trained,
+        // and a literal 4-word Russian request like "скинь фотку своего пресса"
+        // tells them nothing about who or what to draw. Synthesize a real prompt
+        // from character description + user intent via a focused LLM call.
+        const scene = await this.buildPhotoScene(
+          character,
+          originalRequest?.content ?? userText,
+        );
+        logger.info(
+          { characterId, scene: scene.slice(0, 200) },
+          'LLM skipped <photo> tag after confirmation — force-injecting',
+        );
+        result.responseText = `<photo>${scene}</photo>`;
+      }
+    }
+
     // Check whether the LLM asked the platform to generate a photo.
     // If it did AND the user actually asked for one (or clearly confirmed),
     // generate the image, charge the extra energy, and send a photo back.
@@ -271,7 +330,46 @@ class MessageHandlerService {
       message.chat.id,
     );
 
-    if (!photoOutcome.handled) {
+    result.responseText = photoOutcome.cleanedText;
+
+    // Decide voice routing BEFORE sending text — when we're going to send a
+    // voice reply we don't also want to send the same content as a text bubble.
+    const userSentVoice = messageType === 'VOICE' || !!message.voice;
+    const userAskedForVoice = !userSentVoice && VOICE_REQUEST.test(userText);
+    const shouldSendVoice =
+      character.hasVoice &&
+      character.voiceStyle &&
+      ttsService.isAvailable() &&
+      (userSentVoice || userAskedForVoice);
+
+    logger.debug(
+      {
+        characterId,
+        userSentVoice,
+        userAskedForVoice,
+        hasVoice: character.hasVoice,
+        voiceStyle: character.voiceStyle,
+        ttsAvailable: ttsService.isAvailable(),
+        shouldSendVoice,
+      },
+      'Voice routing decision',
+    );
+
+    // Try voice first. If it fails (TTS error, bad audio, etc.) we still want
+    // to deliver *something*, so fall through to the text-send path below.
+    let voiceDelivered = false;
+    if (shouldSendVoice && !photoOutcome.handled) {
+      voiceDelivered = await this.sendVoiceResponse(
+        botToken,
+        message.chat.id,
+        result.responseText,
+        character,
+        user.id,
+        characterId,
+      );
+    }
+
+    if (!photoOutcome.handled && !voiceDelivered) {
       // Send the text response (tag already stripped by maybeSendGeneratedPhoto if it was present)
       await sendMessage(botToken, {
         chat_id: message.chat.id,
@@ -280,43 +378,25 @@ class MessageHandlerService {
       });
     }
 
-    // Use cleanedText for downstream history/voice so the tag never leaks.
-    result.responseText = photoOutcome.cleanedText;
-
-    // Send voice reply if character has voice enabled and user sent a voice message
-    // or if the incoming message was a voice message (reply in kind)
-    const shouldSendVoice =
-      character.hasVoice &&
-      character.voiceStyle &&
-      ttsService.isAvailable() &&
-      (messageType === 'VOICE' || message.voice);
-
-    if (shouldSendVoice && user.isPlus) {
-      await this.sendVoiceResponse(
-        botToken,
-        message.chat.id,
-        result.responseText,
-        character,
-        user.id,
-        characterId,
+    // On LLM fallback the user only received a generic error string. Don't
+    // charge energy for it and don't poison the conversation history with the
+    // fallback text — otherwise the next real LLM response will see the error
+    // in context and tend to echo it back.
+    if (result.isFallback) {
+      logger.warn(
+        { userId: user.id, characterId },
+        'LLM fallback fired — skipping energy deduction and history write',
       );
-    } else if (shouldSendVoice && !user.isPlus) {
-      // Nudge non-Plus users about voice
-      await sendMessage(botToken, {
-        chat_id: message.chat.id,
-        text: '🎙️ Voice replies are available for Plus subscribers!',
-        reply_markup: this.buildMiniAppButton('Upgrade to Plus', '/plus'),
-      });
-    }
+    } else {
+      // Store conversation messages in Redis for context window
+      this.storeConversationMessage(user.id, characterId, 'user', userText).catch(() => {});
+      this.storeConversationMessage(user.id, characterId, 'assistant', result.responseText).catch(() => {});
 
-    // Store conversation messages in Redis for context window
-    this.storeConversationMessage(user.id, characterId, 'user', userText).catch(() => {});
-    this.storeConversationMessage(user.id, characterId, 'assistant', result.responseText).catch(() => {});
-
-    // Deduct energy AFTER successful response
-    const energyResult = await energyService.useEnergy(user.id, characterId, 1);
-    if (!energyResult.success) {
-      logger.warn({ userId: user.id, characterId }, 'Failed to deduct energy (message already sent)');
+      // Deduct energy AFTER successful response
+      const energyResult = await energyService.useEnergy(user.id, characterId, 1);
+      if (!energyResult.success) {
+        logger.warn({ userId: user.id, characterId }, 'Failed to deduct energy (message already sent)');
+      }
     }
 
     // Track message for analytics (fire-and-forget)
@@ -1016,7 +1096,11 @@ class MessageHandlerService {
     } catch (error) {
       const isImageErr = error instanceof ImageGenError;
       logger.error(
-        { error, characterId: character.characterId, retryable: isImageErr ? error.retryable : false },
+        {
+          characterId: character.characterId,
+          retryable: isImageErr ? error.retryable : false,
+          errorMessage: (error as Error)?.message,
+        },
         'Image generation failed',
       );
       // Fall back to text-only on failure — DO NOT charge.
@@ -1029,15 +1113,26 @@ class MessageHandlerService {
       return { handled: true, cleanedText };
     }
 
+    // Telegram's sendPhotoByUrl needs an absolute HTTPS URL — when our storage
+    // backend is local disk it returns relative paths like "/uploads/...". Make
+    // it absolute using the public tunnel/CDN base.
+    const base = (env.CDN_URL || env.TELEGRAM_MINI_APP_URL || '').replace(/\/$/, '');
+    const absoluteImageUrl = /^https?:\/\//i.test(imageUrl)
+      ? imageUrl
+      : (base ? `${base}${imageUrl.startsWith('/') ? '' : '/'}${imageUrl}` : imageUrl);
+
     // Send the photo. 18+ characters → mark as spoiler so users have to tap.
     try {
-      await sendPhotoByUrl(botToken, chatId, imageUrl, {
+      await sendPhotoByUrl(botToken, chatId, absoluteImageUrl, {
         caption: cleanedText || undefined,
         parse_mode: cleanedText ? 'HTML' : undefined,
         has_spoiler: character.isAdult,
       });
     } catch (error) {
-      logger.error({ error, characterId: character.characterId }, 'sendPhoto failed');
+      logger.error(
+        { errorMessage: (error as Error)?.message, characterId: character.characterId, absoluteImageUrl },
+        'sendPhoto failed',
+      );
       // Photo wasn't delivered — don't charge.
       await sendMessage(botToken, {
         chat_id: chatId,
@@ -1073,6 +1168,61 @@ class MessageHandlerService {
     return { handled: true, cleanedText };
   }
 
+  /**
+   * Synthesize an English visual scene description from (character info, user
+   * intent). Used when we have to force-inject a <photo> tag because the LLM
+   * dropped it — the literal user request alone (often a 4-word Russian phrase)
+   * is too thin a prompt for image models, which are English-trained and need
+   * visual specifics. Falls back to a templated prompt if the LLM call fails.
+   */
+  private async buildPhotoScene(
+    character: CharacterContext,
+    userIntent: string,
+  ): Promise<string> {
+    const description = character.description?.slice(0, 400) ?? '';
+    const tags = character.personalityTags?.slice(0, 6).join(', ') ?? '';
+    const fallback = [
+      character.name,
+      description,
+      `photorealistic, high detail, soft lighting, ${tags}`,
+    ].filter(Boolean).join(', ');
+
+    try {
+      const res = await llmService.chat({
+        messages: [
+          {
+            role: 'system',
+            content:
+              'You translate a user request into a SHORT English visual scene description for an image-generation model (Stable Diffusion / Flux). ' +
+              'Reply with ONE line, 30-60 words, comma-separated visual keywords. No commentary, no quotes, no preamble. ' +
+              'Always English even if the input is another language. Include the character\'s appearance and the requested scene/pose/outfit. ' +
+              'Add cinematic photography keywords (lighting, lens, composition).',
+          },
+          {
+            role: 'user',
+            content:
+              `Character: ${character.name}\n` +
+              `Description: ${description}\n` +
+              (tags ? `Vibe: ${tags}\n` : '') +
+              `User requested: ${userIntent}\n\n` +
+              `Output the visual scene description:`,
+          },
+        ],
+        temperature: 0.5,
+        maxTokens: 180,
+      });
+      const text = res.text.trim().replace(/^["']|["']$/g, '').replace(/\s+/g, ' ');
+      if (!text || res.isFallback) return fallback;
+      return text.length > 600 ? text.slice(0, 600) : text;
+    } catch (err) {
+      logger.warn(
+        { err: (err as Error).message, characterId: character.characterId },
+        'buildPhotoScene LLM call failed — using template fallback',
+      );
+      return fallback;
+    }
+  }
+
   // ==========================================================================
   // LLM INTEGRATION
   // ==========================================================================
@@ -1098,17 +1248,24 @@ class MessageHandlerService {
         outputTokens: 0,
         responseTimeMs: Date.now() - startTime,
         model: 'none',
+        isFallback: true,
       };
     }
 
     // Build conversation history from recent messages
     const history = await this.getConversationHistory(userId, character.characterId);
 
-    // Inject the photo-emission protocol so the model can request that the
-    // platform generate and send a character photo. The model itself decides
-    // when to ask for confirmation vs. emit the tag — see PHOTO_PROTOCOL below.
-    const augmentedPrompt = imageGenService.isAvailable()
-      ? `${character.systemPrompt}\n\n${PHOTO_PROTOCOL}`
+    // Augment the system prompt with capability protocols:
+    // - PHOTO_PROTOCOL: lets the model emit a <photo> tag the platform fulfills
+    // - VOICE_PROTOCOL: stops the model from denying that it can "speak" when
+    //   the platform will, in fact, synthesize and deliver audio.
+    const protocols: string[] = [];
+    if (imageGenService.isAvailable()) protocols.push(PHOTO_PROTOCOL);
+    if (character.hasVoice && character.voiceStyle && ttsService.isAvailable()) {
+      protocols.push(VOICE_PROTOCOL);
+    }
+    const augmentedPrompt = protocols.length > 0
+      ? `${character.systemPrompt}\n\n${protocols.join('\n\n')}`
       : character.systemPrompt;
 
     // Build the messages array with system prompt + history + current message
@@ -1130,6 +1287,7 @@ class MessageHandlerService {
       outputTokens: llmResponse.outputTokens,
       responseTimeMs: llmResponse.latencyMs,
       model: llmResponse.model,
+      isFallback: llmResponse.isFallback === true,
     };
   }
 
@@ -1166,6 +1324,22 @@ class MessageHandlerService {
   ): Promise<void> {
     const key = `conv:${userId}:${characterId}`;
     const redis = (await import('../utils/redis.js')).redis;
+
+    // Skip if the previous entry for this role had identical content — otherwise
+    // the LLM sees its own verbatim reply in context and tends to repeat it. The
+    // user-message path is also deduped so back-to-back identical user messages
+    // don't grow the history with no information gain.
+    const last = await redis.lindex(key, -1);
+    if (last) {
+      try {
+        const parsed = JSON.parse(last) as { role: string; content: string };
+        if (parsed.role === role && parsed.content === content) {
+          await redis.expire(key, 86400);
+          return;
+        }
+      } catch { /* fall through */ }
+    }
+
     const entry = JSON.stringify({ role, content });
     await redis.rpush(key, entry);
     // Keep only last N messages
@@ -1180,6 +1354,8 @@ class MessageHandlerService {
 
   /**
    * Generate and send a voice message for the character's response.
+   * Returns true if the voice was delivered, false on any failure — caller
+   * should fall back to sending a text reply on false.
    */
   private async sendVoiceResponse(
     botToken: string,
@@ -1188,14 +1364,20 @@ class MessageHandlerService {
     character: CharacterContext,
     userId: string,
     characterId: string,
-  ): Promise<void> {
+  ): Promise<boolean> {
     try {
       // Send "uploading voice" indicator
       await sendChatAction(botToken, chatId, 'upload_voice').catch(() => {});
 
-      // Strip HTML tags for TTS input
-      const plainText = responseText.replace(/<[^>]*>/g, '');
-      if (!plainText.trim()) return;
+      // Strip HTML tags AND markdown-style *roleplay actions* / _emphasis_ so
+      // ElevenLabs doesn't literally narrate "asterisk laughs asterisk".
+      const plainText = responseText
+        .replace(/<[^>]*>/g, '')
+        .replace(/\*[^*\n]+\*/g, '')
+        .replace(/_[^_\n]+_/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (!plainText) return false;
 
       // Resolve voice ID from character's voice style
       const { provider, voiceId } = ttsService.resolveVoiceId(character.voiceStyle!);
@@ -1230,13 +1412,15 @@ class MessageHandlerService {
         },
         'Voice response sent',
       );
+
+      return true;
     } catch (error) {
       if (error instanceof TTSError) {
-        logger.warn({ error: error.message, characterId }, 'TTS failed, text response already sent');
+        logger.warn({ error: error.message, characterId }, 'TTS failed — caller will fall back to text');
       } else {
         logger.error({ error, characterId }, 'Voice response failed');
       }
-      // Text response was already sent, so voice failure is non-fatal
+      return false;
     }
   }
 

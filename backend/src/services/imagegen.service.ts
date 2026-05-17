@@ -6,9 +6,17 @@ const logger = createChildLogger('imagegen-service');
 
 const REPLICATE_API_BASE = 'https://api.replicate.com/v1';
 
-// Replicate may take 10-30s for a Flux generation; allow generous headroom.
-const PREDICTION_TIMEOUT_MS = 60_000;
-const PREDICTION_POLL_INTERVAL_MS = 1_500;
+// Replicate may take 10-30s for a Flux generation. SDXL models (Realistic
+// Vision, Proteus, etc.) routinely add 30-60s of cold-start before the actual
+// inference, so we budget enough headroom for the worst case.
+const PREDICTION_TIMEOUT_MS = 180_000;
+const PREDICTION_POLL_INTERVAL_MS = 2_000;
+
+// Cached `latest_version.id` per model, refreshed every 6h. Replicate's
+// model-name prediction endpoint (/v1/models/{m}/predictions) only works for a
+// narrow set of first-party models; for everything else we have to POST to
+// /v1/predictions with an explicit `version` hash, which we look up here.
+const VERSION_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 
 // ============================================================================
 // TYPES
@@ -54,8 +62,43 @@ interface ReplicatePrediction {
 // ============================================================================
 
 class ImageGenService {
+  private versionCache = new Map<string, { version: string; fetchedAt: number }>();
+
   isAvailable(): boolean {
     return !!env.REPLICATE_API_TOKEN;
+  }
+
+  /**
+   * Resolve a model's latest version hash. Cached for 6h so we don't pay an
+   * extra GET on every prediction. Community/non-official models only work
+   * with the version-hash prediction endpoint, so this is required to support
+   * NSFW models like `asiryan/realistic-vision-v6.0-b1`.
+   */
+  private async getLatestVersion(model: string): Promise<string> {
+    const cached = this.versionCache.get(model);
+    if (cached && Date.now() - cached.fetchedAt < VERSION_CACHE_TTL_MS) {
+      return cached.version;
+    }
+
+    const res = await fetch(`${REPLICATE_API_BASE}/models/${model}`, {
+      headers: this.headers(),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) {
+      const errorText = await res.text().catch(() => 'unknown error');
+      throw new ImageGenError(
+        `Replicate model lookup failed (${res.status}) for ${model}: ${errorText.slice(0, 200)}`,
+        res.status >= 500,
+      );
+    }
+    const json = (await res.json()) as { latest_version?: { id?: string } };
+    const version = json.latest_version?.id;
+    if (!version) {
+      throw new ImageGenError(`Replicate model ${model} has no latest_version`);
+    }
+    this.versionCache.set(model, { version, fetchedAt: Date.now() });
+    logger.debug({ model, version: version.slice(0, 12) }, 'Resolved Replicate model version');
+    return version;
   }
 
   async generate(request: ImageGenRequest): Promise<ImageGenResult> {
@@ -112,12 +155,25 @@ class ImageGenService {
    * Build the Replicate input payload for a given model.
    * Different models expect different field names; this normalizes the call.
    */
+  /**
+   * Replicate fetches reference images from public URLs, so a relative path
+   * like "/uploads/avatars/..." is unreachable. Promote it to an absolute URL
+   * using the tunnel/CDN base — Next.js rewrites /uploads/* to the API.
+   */
+  private absoluteUrl(url: string | null | undefined): string | undefined {
+    if (!url) return undefined;
+    if (/^https?:\/\//i.test(url)) return url;
+    const base = (env.CDN_URL || env.TELEGRAM_MINI_APP_URL || '').replace(/\/$/, '');
+    if (!base) return undefined;
+    return url.startsWith('/') ? `${base}${url}` : `${base}/${url}`;
+  }
+
   private buildModelInput(
     model: string,
     request: ImageGenRequest,
   ): Record<string, unknown> {
     const prompt = request.scenePrompt.trim();
-    const ref = request.referenceImageUrl ?? undefined;
+    const ref = this.absoluteUrl(request.referenceImageUrl);
 
     // Flux Redux: image-conditioned generation, expects `redux_image`
     if (model.includes('flux-redux')) {
@@ -142,8 +198,33 @@ class ImageGenService {
       };
     }
 
-    // PhotoMaker / IP-Adapter / Realistic Vision (NSFW default):
-    // these accept an `input_image` field for face/identity conditioning.
+    // InstantID: face-conditioned SDXL. `image` is the face reference; identity
+    // is preserved via IP-Adapter across whatever scene we describe in the prompt.
+    // Pose controlnet is OFF on purpose — when ON it locks the output body to
+    // mirror the reference avatar's pose (usually a clothed head-and-shoulders
+    // portrait), which overrides body details in the prompt ("six pack abs",
+    // "in the rain", "lying down" etc.). Safety checker is off because the
+    // platform itself is the adult-content gate.
+    if (model.includes('instant-id')) {
+      return {
+        image: ref,
+        prompt,
+        negative_prompt: 'blurry, low quality, deformed, watermark, text, extra limbs, bad anatomy',
+        num_outputs: 1,
+        guidance_scale: 7.5,
+        num_inference_steps: 30,
+        ip_adapter_scale: 0.8,
+        enable_pose_controlnet: false,
+        enable_canny_controlnet: false,
+        enable_depth_controlnet: false,
+        enhance_nonface_region: true,
+        disable_safety_checker: true,
+        output_format: 'webp',
+        output_quality: 85,
+      };
+    }
+
+    // PhotoMaker / IP-Adapter / Realistic Vision: accept `input_image` for face.
     return {
       prompt,
       input_image: ref,
@@ -159,21 +240,32 @@ class ImageGenService {
     model: string,
     input: Record<string, unknown>,
   ): Promise<ReplicatePrediction> {
-    // Replicate accepts both `version: <hash>` and `model: owner/name`.
-    // We use the model-name endpoint so users only need to set the model in env.
-    const url = `${REPLICATE_API_BASE}/models/${model}/predictions`;
+    // POST /v1/predictions with `version: <hash>`. Works for every Replicate
+    // model — first-party AND community ones. The older /v1/models/.../predictions
+    // route only supports a subset of first-party models and 404s otherwise.
+    const version = await this.getLatestVersion(model);
+    const url = `${REPLICATE_API_BASE}/predictions`;
+
+    const inputForLog = { ...input };
+    if (typeof inputForLog.prompt === 'string' && inputForLog.prompt.length > 120) {
+      inputForLog.prompt = inputForLog.prompt.slice(0, 120) + '…';
+    }
+    logger.debug(
+      { url, model, version: version.slice(0, 12), input: inputForLog },
+      'Replicate createPrediction',
+    );
 
     const res = await fetch(url, {
       method: 'POST',
       headers: this.headers(),
-      body: JSON.stringify({ input }),
+      body: JSON.stringify({ version, input }),
       signal: AbortSignal.timeout(15_000),
     });
 
     if (!res.ok) {
       const errorText = await res.text().catch(() => 'unknown error');
       throw new ImageGenError(
-        `Replicate create failed (${res.status}): ${errorText.slice(0, 300)}`,
+        `Replicate create failed (${res.status}) for ${model}@${version.slice(0, 12)}: ${errorText.slice(0, 300)}`,
         res.status >= 500,
       );
     }

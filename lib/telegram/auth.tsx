@@ -10,6 +10,7 @@ import React, {
   useRef,
   type ReactNode,
 } from 'react';
+import { usePathname } from 'next/navigation';
 import { useTelegram } from './provider';
 import { apiClient, ApiError } from './api';
 import { useTokenExpiry, getTokenTimeRemaining } from './session';
@@ -19,6 +20,8 @@ interface AuthContextValue extends AuthState {
   login: () => Promise<void>;
   logout: () => Promise<void>;
   refreshToken: () => Promise<string | null>;
+  /** Re-fetch the current user from /auth/verify and update context. */
+  refreshUser: () => Promise<void>;
   tokenTimeRemaining: number | null;
 }
 
@@ -31,6 +34,7 @@ const defaultAuthContext: AuthContextValue = {
   login: async () => {},
   logout: async () => {},
   refreshToken: async () => null,
+  refreshUser: async () => {},
   tokenTimeRemaining: null,
 };
 
@@ -215,11 +219,36 @@ export function AuthProvider({
     onRefreshFailed: () => { console.warn('[AuthProvider] Auto-refresh failed'); logout(); },
   });
 
+  // Refresh user object (energy, plus status, etc.) from /auth/verify. The
+  // verify endpoint loads the user fresh from the DB so values like
+  // dailyEnergyUsed and bonusEnergy reflect current state — otherwise the
+  // EnergyPill stays frozen at the login-time snapshot forever.
+  const refreshUser = useCallback(async (): Promise<void> => {
+    try {
+      const res = await apiClient.post<{ valid: boolean; user: AuthUser }>('/auth/verify');
+      if (res.data?.valid && res.data.user) {
+        setState((prev) => (prev.isAuthenticated ? { ...prev, user: res.data!.user } : prev));
+      }
+    } catch {
+      // Silent — periodic refresh failures shouldn't surface to the user.
+    }
+  }, []);
+
+  // Re-fetch user data whenever the route changes. Light, latency-free way to
+  // keep the energy pill / plus state in sync as the user navigates without
+  // polling or a full websocket pipeline.
+  const pathname = usePathname();
+  useEffect(() => {
+    if (state.isAuthenticated && state.accessToken) {
+      refreshUser();
+    }
+  }, [pathname, state.isAuthenticated, state.accessToken, refreshUser]);
+
   const tokenTimeRemaining = useMemo(() => getTokenTimeRemaining(state.accessToken), [state.accessToken]);
 
   const value = useMemo<AuthContextValue>(
-    () => ({ ...state, login, logout, refreshToken, tokenTimeRemaining }),
-    [state, login, logout, refreshToken, tokenTimeRemaining],
+    () => ({ ...state, login, logout, refreshToken, refreshUser, tokenTimeRemaining }),
+    [state, login, logout, refreshToken, refreshUser, tokenTimeRemaining],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

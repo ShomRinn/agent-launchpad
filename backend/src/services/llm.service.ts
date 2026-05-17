@@ -29,6 +29,8 @@ export interface LLMResponse {
   provider: ProviderName;
   finishReason: string | null;
   latencyMs: number;
+  /** True when this is the hardcoded fallback because every provider failed. */
+  isFallback?: boolean;
 }
 
 export interface LLMStreamChunk {
@@ -91,6 +93,31 @@ interface ChatCompletionChunk {
     completion_tokens: number;
     total_tokens: number;
   };
+}
+
+// ============================================================================
+// MODEL FALLBACKS
+// ============================================================================
+
+/**
+ * When the primary OpenRouter model is rate-limited or upstream-failing, the
+ * chat call retries against these in order before giving up. Same family /
+ * comparable quality so the character voice stays roughly consistent.
+ */
+const OPENROUTER_FALLBACK_MODELS = [
+  'sao10k/l3.3-euryale-70b',
+  'sao10k/l3.1-euryale-70b',
+  'nousresearch/hermes-3-llama-3.1-70b',
+];
+
+function isTransientLLMError(err: Error): boolean {
+  // 429 (rate limit), 5xx (upstream failure), network/abort errors are transient.
+  // 4xx other than 429 (auth, validation) are not.
+  if (/ returned 429: /.test(err.message)) return true;
+  if (/ returned 5\d{2}: /.test(err.message)) return true;
+  if (err.name === 'AbortError') return true;
+  if (/fetch failed|network|ECONN|ETIMEDOUT|ENOTFOUND/i.test(err.message)) return true;
+  return false;
 }
 
 // ============================================================================
@@ -311,7 +338,42 @@ class LLMService {
     provider: ProviderConfig,
     request: LLMRequest,
   ): Promise<LLMResponse> {
-    const model = request.model || provider.defaultModel;
+    // Try the primary model, then any configured fallback models on transient
+    // failures (429 / 5xx). Each model attempt uses its own retry-with-backoff
+    // before falling through to the next model.
+    const primary = request.model || provider.defaultModel;
+    const modelChain: string[] = [primary];
+    for (const fb of OPENROUTER_FALLBACK_MODELS) {
+      if (fb !== primary && provider.name === 'openrouter') modelChain.push(fb);
+    }
+
+    let lastError: Error | null = null;
+    for (const model of modelChain) {
+      try {
+        return await this.callProviderOnce(provider, request, model);
+      } catch (err) {
+        lastError = err instanceof Error ? err : new Error(String(err));
+        const transient = isTransientLLMError(lastError);
+        logger.warn(
+          { provider: provider.name, model, error: lastError.message, transient },
+          transient ? 'Model attempt failed, trying fallback model' : 'Model attempt failed (non-transient)',
+        );
+        if (!transient) break; // auth/validation errors won't fix themselves
+      }
+    }
+
+    throw lastError ?? new Error(`${provider.name}: all model attempts exhausted`);
+  }
+
+  /**
+   * Single model attempt with retry-with-backoff on 429/5xx/network errors.
+   * Non-transient errors (401, 400, etc.) throw immediately.
+   */
+  private async callProviderOnce(
+    provider: ProviderConfig,
+    request: LLMRequest,
+    model: string,
+  ): Promise<LLMResponse> {
     const startTime = Date.now();
 
     const body = {
@@ -319,6 +381,11 @@ class LLMService {
       messages: request.messages,
       temperature: request.temperature ?? 0.7,
       max_tokens: request.maxTokens ?? env.LLM_MAX_OUTPUT_TOKENS,
+      // Discourage verbatim repetition when the user sends the same prompt
+      // twice — otherwise the LLM tends to echo its previous reply word-for-word
+      // because the prior assistant message is right there in context.
+      frequency_penalty: 0.4,
+      presence_penalty: 0.6,
       stream: false,
     };
 
@@ -331,50 +398,86 @@ class LLMService {
       headers['Authorization'] = `Bearer ${provider.apiKey}`;
     }
 
-    const res = await fetch(`${provider.baseUrl}/chat/completions`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(60_000),
-    });
+    const maxAttempts = 3;
+    let lastError: Error | null = null;
 
-    if (!res.ok) {
-      const errorText = await res.text().catch(() => 'unknown error');
-      throw new Error(
-        `${provider.name} returned ${res.status}: ${errorText.slice(0, 300)}`,
-      );
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        const res = await fetch(`${provider.baseUrl}/chat/completions`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(60_000),
+        });
+
+        if (!res.ok) {
+          const errorText = await res.text().catch(() => 'unknown error');
+          const err = new Error(
+            `${provider.name} returned ${res.status}: ${errorText.slice(0, 300)}`,
+          );
+          // 429 / 5xx → retry. 4xx (auth, validation) → don't waste calls.
+          if (res.status === 429 || res.status >= 500) {
+            lastError = err;
+            const backoffMs = 500 * Math.pow(2, attempt - 1); // 500, 1000, 2000
+            logger.warn(
+              { provider: provider.name, model, status: res.status, attempt, backoffMs },
+              'Transient LLM error, retrying after backoff',
+            );
+            if (attempt < maxAttempts) {
+              await new Promise((r) => setTimeout(r, backoffMs));
+              continue;
+            }
+          }
+          throw err;
+        }
+
+        const json = (await res.json()) as ChatCompletionResponse;
+        const choice = json.choices?.[0];
+        const latencyMs = Date.now() - startTime;
+
+        if (!choice?.message?.content) {
+          throw new Error(`${provider.name} returned empty response`);
+        }
+
+        const response: LLMResponse = {
+          text: choice.message.content,
+          inputTokens: json.usage?.prompt_tokens ?? 0,
+          outputTokens: json.usage?.completion_tokens ?? 0,
+          model: json.model || model,
+          provider: provider.name,
+          finishReason: choice.finish_reason,
+          latencyMs,
+        };
+
+        logger.debug(
+          {
+            provider: provider.name,
+            model: response.model,
+            inputTokens: response.inputTokens,
+            outputTokens: response.outputTokens,
+            latencyMs,
+            attempt,
+          },
+          'LLM completion',
+        );
+
+        return response;
+      } catch (err) {
+        // Network/abort errors are transient — retry.
+        const errObj = err instanceof Error ? err : new Error(String(err));
+        const isNetwork = errObj.name === 'AbortError' || /fetch failed|network|ECONN|ETIMEDOUT/i.test(errObj.message);
+        const isHttpStatus = / returned (4[0-9]{2}|5[0-9]{2}): /.test(errObj.message);
+        if ((isNetwork || (isHttpStatus && /429|5\d{2}/.test(errObj.message))) && attempt < maxAttempts) {
+          lastError = errObj;
+          const backoffMs = 500 * Math.pow(2, attempt - 1);
+          await new Promise((r) => setTimeout(r, backoffMs));
+          continue;
+        }
+        throw errObj;
+      }
     }
 
-    const json = (await res.json()) as ChatCompletionResponse;
-    const choice = json.choices?.[0];
-    const latencyMs = Date.now() - startTime;
-
-    if (!choice?.message?.content) {
-      throw new Error(`${provider.name} returned empty response`);
-    }
-
-    const response: LLMResponse = {
-      text: choice.message.content,
-      inputTokens: json.usage?.prompt_tokens ?? 0,
-      outputTokens: json.usage?.completion_tokens ?? 0,
-      model: json.model || model,
-      provider: provider.name,
-      finishReason: choice.finish_reason,
-      latencyMs,
-    };
-
-    logger.debug(
-      {
-        provider: provider.name,
-        model: response.model,
-        inputTokens: response.inputTokens,
-        outputTokens: response.outputTokens,
-        latencyMs,
-      },
-      'LLM completion',
-    );
-
-    return response;
+    throw lastError ?? new Error(`${provider.name}: exhausted ${maxAttempts} attempts`);
   }
 
   private async *streamProvider(
@@ -388,6 +491,8 @@ class LLMService {
       messages: request.messages,
       temperature: request.temperature ?? 0.7,
       max_tokens: request.maxTokens ?? env.LLM_MAX_OUTPUT_TOKENS,
+      frequency_penalty: 0.4,
+      presence_penalty: 0.6,
       stream: true,
     };
 
@@ -500,6 +605,7 @@ class LLMService {
       provider: 'openrouter',
       finishReason: 'error',
       latencyMs: 0,
+      isFallback: true,
     };
   }
 

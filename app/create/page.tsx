@@ -88,6 +88,7 @@ const personalityTemplates = [
 ]
 
 const voices = [
+  { id: "russian-native", name: "Russian Native" },
   { id: "soft", name: "Soft" },
   { id: "warm", name: "Warm" },
   { id: "deep", name: "Deep" },

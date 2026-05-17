@@ -1,7 +1,57 @@
+import { spawn } from 'child_process';
 import { env } from '../config/index.js';
 import { createChildLogger } from '../utils/logger.js';
 
 const logger = createChildLogger('tts-service');
+
+// ============================================================================
+// AUDIO TRANSCODING
+// ============================================================================
+
+/**
+ * Transcode an MP3 buffer into OGG/Opus suitable for Telegram's sendVoice.
+ * Telegram renders sendVoice payloads as a voice note (waveform + duration)
+ * only when the file is OGG Opus; MP3 falls back to a plain audio attachment
+ * with no waveform. ElevenLabs doesn't output Opus natively, so we pipe its
+ * MP3 through the system ffmpeg (installed via the Dockerfile).
+ */
+async function mp3ToOpus(mp3: Buffer): Promise<Buffer> {
+  return await new Promise<Buffer>((resolve, reject) => {
+    const proc = spawn(
+      'ffmpeg',
+      [
+        '-hide_banner',
+        '-loglevel', 'error',
+        '-f', 'mp3',
+        '-i', 'pipe:0',
+        '-c:a', 'libopus',
+        '-b:a', '48k',
+        '-ar', '48000',
+        '-ac', '1',
+        '-application', 'voip',
+        '-f', 'ogg',
+        'pipe:1',
+      ],
+      { stdio: ['pipe', 'pipe', 'pipe'] },
+    );
+
+    const chunks: Buffer[] = [];
+    let stderr = '';
+
+    proc.stdout.on('data', (c: Buffer) => chunks.push(c));
+    proc.stderr.on('data', (c: Buffer) => { stderr += c.toString(); });
+    proc.on('error', reject);
+    proc.on('close', (code) => {
+      if (code === 0) {
+        resolve(Buffer.concat(chunks));
+      } else {
+        reject(new Error(`ffmpeg exited ${code}: ${stderr.slice(0, 400)}`));
+      }
+    });
+
+    proc.stdin.end(mp3);
+  });
+}
 
 // ============================================================================
 // TYPES
@@ -34,6 +84,8 @@ const ELEVENLABS_VOICE_MAP: Record<string, string> = {
   arnold: 'VR6AewLTigWG4xSOukaG',
   adam: 'pNInz6obpgDQGcFmaJgB',
   sam: 'yoZ06aMxZJJ28mfd3POQ',
+  // Russian-native voice from user's ElevenLabs library
+  'russian-native': '3JpKWP6cNSazGldUvmsF',
 };
 
 /** Maps voice style names to OpenAI TTS voices */
@@ -180,17 +232,38 @@ class TTSService {
       throw new TTSError(`ElevenLabs API returned ${res.status}: ${errorText.slice(0, 200)}`);
     }
 
-    const audioBuffer = Buffer.from(await res.arrayBuffer());
+    const mp3: Buffer = Buffer.from(await res.arrayBuffer());
+
+    // Transcode to OGG/Opus — Telegram's sendVoice only renders a real voice
+    // note (with waveform + scrubber) when the payload is OGG Opus. Fall back
+    // to the raw MP3 if ffmpeg blows up so the user still gets *something*.
+    let audio: Buffer = mp3;
+    try {
+      audio = await mp3ToOpus(mp3);
+    } catch (err) {
+      logger.error(
+        { err: (err as Error).message, mp3Bytes: mp3.length },
+        'mp3→opus transcode failed; sending raw MP3',
+      );
+    }
+
     const durationMs = Date.now() - startTime;
     const characterCount = text.length;
 
     logger.debug(
-      { voiceId, characterCount, audioBytes: audioBuffer.length, durationMs },
+      {
+        voiceId,
+        characterCount,
+        mp3Bytes: mp3.length,
+        oggBytes: audio.length,
+        transcoded: audio !== mp3,
+        durationMs,
+      },
       'ElevenLabs TTS completed',
     );
 
     return {
-      audio: audioBuffer,
+      audio,
       durationMs,
       characterCount,
       provider: 'elevenlabs',
