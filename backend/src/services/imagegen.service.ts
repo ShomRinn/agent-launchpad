@@ -209,18 +209,37 @@ class ImageGenService {
       return {
         image: ref,
         prompt,
-        negative_prompt: 'blurry, low quality, deformed, watermark, text, extra limbs, bad anatomy',
+        // Beefy negative prompt drops most of the "AI slop" signatures —
+        // plastic skin, doll faces, cartoon/painting artefacts, anatomy bugs.
+        negative_prompt:
+          'plastic skin, doll-like, waxy skin, blurry, low quality, deformed, ' +
+          'watermark, text, signature, extra limbs, extra fingers, missing fingers, ' +
+          'bad anatomy, gross proportions, mutated, disfigured, oversaturated, ' +
+          'cgi, 3d render, cartoon, illustration, painting, drawing, sketch, anime, ' +
+          'low detail, soft focus, blurry background, jpeg artifacts, compression artifacts',
         num_outputs: 1,
-        guidance_scale: 7.5,
-        num_inference_steps: 30,
-        ip_adapter_scale: 0.8,
+        // RealVisXL V4 Lightning — step-distilled realism model. Generates in
+        // 4-6 inference steps with output quality comparable to a full 40-step
+        // model. Cuts total per-photo time from ~3min (cold) / 50s (warm) to
+        // ~15-30s, which is the difference between "feels broken" and "feels live".
+        sdxl_weights: 'RealVisXL_V4.0_Lightning',
+        // Lightning models are CFG-distilled — they were trained to work at
+        // guidance ~1.5. Higher CFG (the usual 5-7) destroys their output by
+        // pushing it toward over-saturated, plasticky territory.
+        guidance_scale: 1.5,
+        num_inference_steps: 6,
+        // 0.7 softens the IP-Adapter so the face blends into the scene
+        // naturally instead of looking like a "pasted-on" portrait.
+        ip_adapter_scale: 0.7,
+        // Pose / canny / depth controlnets all OFF so prompt details (clothing,
+        // pose, scene) aren't overridden by the avatar's reference geometry.
         enable_pose_controlnet: false,
         enable_canny_controlnet: false,
         enable_depth_controlnet: false,
         enhance_nonface_region: true,
         disable_safety_checker: true,
         output_format: 'webp',
-        output_quality: 85,
+        output_quality: 95,
       };
     }
 

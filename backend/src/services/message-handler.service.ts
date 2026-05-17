@@ -95,6 +95,7 @@ interface CharacterContext {
   creativity: number;
   personalityTags: string[];
   genres: string[];
+  languages: string[];
   hasVoice: boolean;
   voiceStyle: string | null;
   hasPhoto: boolean;
@@ -1086,13 +1087,7 @@ class MessageHandlerService {
 
     let imageUrl: string;
     try {
-      const result = await imageGenService.generate({
-        characterId: character.characterId,
-        scenePrompt,
-        referenceImageUrl: character.avatarUrl,
-        isAdult: character.isAdult,
-      });
-      imageUrl = result.imageUrl;
+      imageUrl = await this.generatePhotoWithRetry(character, scenePrompt);
     } catch (error) {
       const isImageErr = error instanceof ImageGenError;
       logger.error(
@@ -1103,11 +1098,12 @@ class MessageHandlerService {
         },
         'Image generation failed',
       );
-      // Fall back to text-only on failure — DO NOT charge.
+      // Fall back to text-only on failure — DO NOT charge. The fallback line
+      // stays in-character (no system-y "couldn't generate" wording) and uses
+      // HTML italics since parse_mode is HTML, not Markdown.
       await sendMessage(botToken, {
         chat_id: chatId,
-        text:
-          `${cleanedText || ''}\n\n_(couldn't generate the photo right now — try again in a sec)_`.trim(),
+        text: this.composePhotoFailText(cleanedText, character, 'generate'),
         parse_mode: 'HTML',
       }).catch(() => {});
       return { handled: true, cleanedText };
@@ -1136,8 +1132,7 @@ class MessageHandlerService {
       // Photo wasn't delivered — don't charge.
       await sendMessage(botToken, {
         chat_id: chatId,
-        text:
-          `${cleanedText || ''}\n\n_(couldn't deliver the photo — try again)_`.trim(),
+        text: this.composePhotoFailText(cleanedText, character, 'deliver'),
         parse_mode: 'HTML',
       }).catch(() => {});
       return { handled: true, cleanedText };
@@ -1166,6 +1161,66 @@ class MessageHandlerService {
     analyticsService.trackFeatureUsage('photo').catch(() => {});
 
     return { handled: true, cleanedText };
+  }
+
+  /**
+   * Call Replicate, retrying once on retryable errors (timeout, 5xx, transient
+   * network issues). Hides most cold-start blips from the user — the second
+   * attempt usually lands on a warm worker.
+   */
+  private async generatePhotoWithRetry(
+    character: CharacterContext,
+    scenePrompt: string,
+  ): Promise<string> {
+    try {
+      const r = await imageGenService.generate({
+        characterId: character.characterId,
+        scenePrompt,
+        referenceImageUrl: character.avatarUrl,
+        isAdult: character.isAdult,
+      });
+      return r.imageUrl;
+    } catch (err) {
+      const retryable = err instanceof ImageGenError ? err.retryable : false;
+      if (!retryable) throw err;
+      logger.warn(
+        { characterId: character.characterId, errorMessage: (err as Error).message },
+        'Photo gen failed, retrying once',
+      );
+      const r = await imageGenService.generate({
+        characterId: character.characterId,
+        scenePrompt,
+        referenceImageUrl: character.avatarUrl,
+        isAdult: character.isAdult,
+      });
+      return r.imageUrl;
+    }
+  }
+
+  /**
+   * Build a user-facing "photo didn't work" line. Stays in-character (no
+   * system-y "couldn't generate" wording), uses HTML italics since the
+   * message goes out with parse_mode=HTML, and matches the character's
+   * primary language so a Russian-speaking character doesn't suddenly
+   * apologize in English.
+   */
+  private composePhotoFailText(
+    leadingText: string,
+    character: CharacterContext,
+    _kind: 'generate' | 'deliver',
+  ): string {
+    const lang = (character.languages?.[0] || 'en').toLowerCase();
+    const phrases: Record<string, string> = {
+      ru: 'секунду, не получилось — попробуем ещё раз 💕',
+      en: "one sec — that didn't work, try again 💕",
+      es: 'un momento, no salió — inténtalo de nuevo 💕',
+      de: 'einen Moment, hat nicht geklappt — versuch es nochmal 💕',
+      fr: 'une seconde, ça n\'a pas marché — réessaie 💕',
+    };
+    const phrase = phrases[lang] ?? phrases.en!;
+    const italic = `<i>${phrase}</i>`;
+    const lead = leadingText?.trim();
+    return lead ? `${lead}\n\n${italic}` : italic;
   }
 
   /**
@@ -1483,6 +1538,7 @@ class MessageHandlerService {
         creativity: true,
         personalityTags: true,
         genres: true,
+        languages: true,
         hasVoice: true,
         voiceStyle: true,
         hasPhoto: true,
@@ -1512,6 +1568,7 @@ class MessageHandlerService {
       creativity: character.creativity,
       personalityTags: character.personalityTags,
       genres: character.genres,
+      languages: character.languages,
       hasVoice: character.hasVoice,
       voiceStyle: character.voiceStyle,
       hasPhoto: character.hasPhoto,
