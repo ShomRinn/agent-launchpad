@@ -407,7 +407,11 @@ class LLMService {
           method: 'POST',
           headers,
           body: JSON.stringify(body),
-          signal: AbortSignal.timeout(60_000),
+          // 70B models on OpenRouter can stream for 60-90s when generating
+          // near the max_tokens cap (long stories, multi-paragraph replies).
+          // 60s was too tight and caused random fallbacks. 150s matches
+          // typical p99 for 1024-token outputs.
+          signal: AbortSignal.timeout(150_000),
         });
 
         if (!res.ok) {

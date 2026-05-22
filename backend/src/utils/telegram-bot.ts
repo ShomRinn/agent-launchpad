@@ -305,6 +305,43 @@ export async function editMessageText(
 }
 
 /**
+ * Send (or update) a streaming message draft.
+ *
+ * Bot API 9.3+ (Dec 2025, opened to all bots in 9.5 / Mar 2026). Designed
+ * specifically for AI bots streaming partial replies — Telegram clients
+ * render incremental updates with a native typing cursor and smooth
+ * character-by-character animation. The bot doesn't issue editMessageText
+ * calls or fight the edit-rate-limit; it just calls sendMessageDraft
+ * repeatedly with the same `draft_id` and the FULL text so far. Telegram
+ * animates the diff on the client.
+ *
+ * Important: drafts are EPHEMERAL — they auto-expire after ~30 seconds
+ * client-side and DO NOT persist in the chat history. After the stream
+ * completes, the caller MUST follow up with a regular `sendMessage` call
+ * containing the final text so the reply remains visible to the user.
+ *
+ * Returns `true` on success (NOT a Message object).
+ */
+export async function sendMessageDraft(
+  token: string,
+  options: {
+    chat_id: number | string;
+    /** Non-zero draft ID. Same value on successive calls = animated update. */
+    draft_id: number;
+    /** Full accumulated text so far. NOT a delta. */
+    text: string;
+    parse_mode?: 'HTML' | 'Markdown' | 'MarkdownV2';
+    entities?: Array<Record<string, unknown>>;
+    link_preview_options?: Record<string, unknown>;
+    reply_parameters?: Record<string, unknown>;
+    message_thread_id?: number;
+    reply_markup?: Record<string, unknown>;
+  },
+): Promise<boolean> {
+  return callApi<boolean>(token, 'sendMessageDraft', options as unknown as Record<string, unknown>);
+}
+
+/**
  * Edit the reply markup (inline keyboard) of a message sent by the bot.
  */
 export async function editMessageReplyMarkup(

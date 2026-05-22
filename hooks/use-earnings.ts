@@ -17,11 +17,15 @@ export interface EarningsSummary {
   totalWithdrawn: number;
   characterCount: number;
   lastPayout: string | null;
+  /** Minimum Stars required to request a withdrawal. */
+  minWithdrawal: number;
 }
 
 export interface CharacterEarnings {
   characterId: string;
   characterName: string;
+  /** True if this bot has been deleted by the creator. Earnings remain payable. */
+  isDeleted: boolean;
   grossRevenue: number;
   aiCosts: number;
   infraCosts: number;

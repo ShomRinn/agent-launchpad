@@ -2304,7 +2304,12 @@ export default function CreateCharacterPage() {
           personalityTemplate: "",
           systemPrompt: (c.systemPrompt as string) || "",
           welcomeMessage: (c.welcomeMessage as string) || "",
-          creativity: (c.creativity as number) ?? 50,
+          // Backend stores creativity on a 0-1 scale; the slider is 0-100.
+          // Without the ×100, repeated draft edits divide by 100 each save
+          // and the value collapses to ~0 (model becomes deterministic).
+          creativity: c.creativity !== undefined && c.creativity !== null
+            ? Math.round((c.creativity as number) * 100)
+            : 50,
           hasVoice: (c.hasVoice as boolean) || false,
           hasPhoto: (c.hasPhoto as boolean) || false,
           selectedVoice: (c.voiceStyle as string) || "warm",

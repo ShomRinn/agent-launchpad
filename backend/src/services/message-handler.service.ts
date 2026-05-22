@@ -3,6 +3,7 @@ import { prisma } from '../utils/db.js';
 import { decrypt } from '../utils/encryption.js';
 import {
   sendMessage,
+  sendMessageDraft,
   sendChatAction,
   sendVoice,
   sendPhotoByUrl,
@@ -13,6 +14,7 @@ import {
   type TgCallbackQuery,
 } from '../utils/telegram-bot.js';
 import { energyService } from './energy.service.js';
+import { revenueService } from './revenue.service.js';
 import { userService } from './user.service.js';
 import { llmService } from './llm.service.js';
 import { ttsService, TTSError } from './tts.service.js';
@@ -115,6 +117,8 @@ interface ProcessedResult {
   responseTimeMs: number;
   model: string;
   isFallback: boolean;
+  /** True when the reply has already been delivered to Telegram (streaming path). */
+  delivered?: boolean;
 }
 
 // ============================================================================
@@ -270,10 +274,41 @@ class MessageHandlerService {
     // Cached for both LLM context and downstream branches (photo intent, history)
     const userText = message.text || message.caption || '';
 
-    // Process with LLM
+    // Streaming eligibility — decide upfront whether to stream the reply via
+    // editMessageText. We bail out of streaming whenever a different output
+    // modality (voice or photo) is likely, because those flows need the
+    // complete text before delivery.
+    const messageTypeForVoice = this.detectMessageType(message);
+    const userSentVoiceForStream = messageTypeForVoice === 'VOICE' || !!message.voice;
+    const userAskedForVoiceForStream = !userSentVoiceForStream && VOICE_REQUEST.test(userText);
+    const userMayWantPhoto =
+      EXPLICIT_PHOTO_REQUEST.test(userText) ||
+      PHOTO_KEYWORD.test(userText) ||
+      YES_PATTERNS.test(userText.trim());
+    const voiceLikely =
+      character.hasVoice &&
+      !!character.voiceStyle &&
+      ttsService.isAvailable() &&
+      (userSentVoiceForStream || userAskedForVoiceForStream);
+    const canStream = env.STREAM_RESPONSES && !voiceLikely && !userMayWantPhoto;
+
+    // Process with LLM (streaming or one-shot).
     let result: ProcessedResult;
+    let streamingDelivered = false;
     try {
-      result = await this.processWithLLM(character, message, user.id);
+      if (canStream) {
+        const streamed = await this.streamWithLLM(
+          character,
+          userText,
+          user.id,
+          botToken,
+          message.chat.id,
+        );
+        result = streamed;
+        streamingDelivered = streamed.delivered === true;
+      } else {
+        result = await this.processWithLLM(character, message, user.id);
+      }
     } catch (error) {
       logger.error({ error, characterId, userId: user.id }, 'LLM processing failed');
       await sendMessage(botToken, {
@@ -322,14 +357,19 @@ class MessageHandlerService {
     // If it did AND the user actually asked for one (or clearly confirmed),
     // generate the image, charge the extra energy, and send a photo back.
     // Otherwise the tag is stripped and we send the cleaned text only.
-    const photoOutcome = await this.maybeSendGeneratedPhoto(
-      result.responseText,
-      userText,
-      character,
-      user,
-      botToken,
-      message.chat.id,
-    );
+    // Skip when the reply was already delivered via streaming — the streaming
+    // path runs only when photo intent is absent, and any stray <photo> tag
+    // was already stripped from the streamed text.
+    const photoOutcome = streamingDelivered
+      ? { handled: false, cleanedText: result.responseText }
+      : await this.maybeSendGeneratedPhoto(
+          result.responseText,
+          userText,
+          character,
+          user,
+          botToken,
+          message.chat.id,
+        );
 
     result.responseText = photoOutcome.cleanedText;
 
@@ -358,8 +398,9 @@ class MessageHandlerService {
 
     // Try voice first. If it fails (TTS error, bad audio, etc.) we still want
     // to deliver *something*, so fall through to the text-send path below.
+    // Skip entirely when the reply was already streamed as text.
     let voiceDelivered = false;
-    if (shouldSendVoice && !photoOutcome.handled) {
+    if (shouldSendVoice && !photoOutcome.handled && !streamingDelivered) {
       voiceDelivered = await this.sendVoiceResponse(
         botToken,
         message.chat.id,
@@ -370,7 +411,7 @@ class MessageHandlerService {
       );
     }
 
-    if (!photoOutcome.handled && !voiceDelivered) {
+    if (!photoOutcome.handled && !voiceDelivered && !streamingDelivered) {
       // Send the text response (tag already stripped by maybeSendGeneratedPhoto if it was present)
       await sendMessage(botToken, {
         chat_id: message.chat.id,
@@ -393,10 +434,44 @@ class MessageHandlerService {
       this.storeConversationMessage(user.id, characterId, 'user', userText).catch(() => {});
       this.storeConversationMessage(user.id, characterId, 'assistant', result.responseText).catch(() => {});
 
-      // Deduct energy AFTER successful response
-      const energyResult = await energyService.useEnergy(user.id, characterId, 1);
+      // Deduct energy AFTER successful response. Chat = 1⚡ baseline; voice
+      // costs an additional (ENERGY_COST_VOICE - 1)⚡ because TTS is ~30× the
+      // cost of a chat token. Image cost is deducted separately at the
+      // generation site.
+      const chatCost = env.ENERGY_COST_CHAT;
+      const voiceExtra = voiceDelivered ? Math.max(0, env.ENERGY_COST_VOICE - chatCost) : 0;
+      const totalCost = chatCost + voiceExtra;
+
+      const energyResult = await energyService.useEnergy(user.id, characterId, totalCost);
       if (!energyResult.success) {
-        logger.warn({ userId: user.id, characterId }, 'Failed to deduct energy (message already sent)');
+        logger.warn(
+          { userId: user.id, characterId, totalCost, voiceDelivered },
+          'Failed to deduct energy (message already sent)',
+        );
+      } else {
+        // Per-message creator attribution. Free daily energy generates no
+        // revenue; paid energy (subscription grant / one-off pack) does.
+        // The LLM cost is on the bot's response — estimate it now so we can
+        // pass an accurate api cost to the attribution call.
+        const llmCostUsd =
+          result.inputTokens && result.outputTokens && result.model
+            ? llmService.estimateCost(result.model, result.inputTokens, result.outputTokens).totalCost
+            : 0;
+        // Approximate TTS cost from the response length. Exact spend was
+        // already incurred by the TTS provider; this is for the rev-share calc.
+        const ttsCostUsd = voiceDelivered
+          ? Math.min(result.responseText.length, 2000) * env.COST_PER_TTS_CHARACTER
+          : 0;
+
+        revenueService
+          .attributePaidMessage({
+            characterId,
+            userId: user.id,
+            source: energyResult.source,
+            energyConsumed: totalCost,
+            apiCostUsd: llmCostUsd + ttsCostUsd,
+          })
+          .catch((err) => logger.error({ err }, 'Failed to attribute message revenue'));
       }
     }
 
@@ -1145,6 +1220,17 @@ class MessageHandlerService {
         { userId: user.id, characterId: character.characterId, costEnergy },
         'Photo sent but energy deduction failed',
       );
+    } else {
+      // Attribute paid-energy spend to the bot's creator.
+      revenueService
+        .attributePaidMessage({
+          characterId: character.characterId,
+          userId: user.id,
+          source: energyResult.source,
+          energyConsumed: costEnergy,
+          apiCostUsd: env.COST_PER_IMAGE_GENERATION,
+        })
+        .catch((err) => logger.error({ err }, 'Failed to attribute photo revenue'));
     }
 
     // Track as a PHOTO message for analytics.
@@ -1330,10 +1416,14 @@ class MessageHandlerService {
       userText,
     );
 
-    // Call LLM
+    // Call LLM. Floor the temperature: temperature ≈ 0 makes Euryale
+    // deterministic and it will repeat the same reply forever (most-likely
+    // next token always wins). Past-bug-era characters can have creativity
+    // collapsed to ~1e-7 from compounded slider/scale mistakes — guard.
+    const safeTemperature = Math.max(0.3, character.creativity || 0.7);
     const llmResponse = await llmService.chat({
       messages,
-      temperature: character.creativity,
+      temperature: safeTemperature,
     });
 
     return {
@@ -1343,6 +1433,254 @@ class MessageHandlerService {
       responseTimeMs: llmResponse.latencyMs,
       model: llmResponse.model,
       isFallback: llmResponse.isFallback === true,
+    };
+  }
+
+  /**
+   * Stream the LLM reply directly into a Telegram message via editMessageText,
+   * giving users a real-time "typing" UX similar to ChatGPT. Only called
+   * when neither voice nor photo intent is detected — those modalities need
+   * the complete text before they can render.
+   *
+   * Delivery happens inside this method (placeholder → progressive edits →
+   * final formatted edit). Returns a ProcessedResult with `delivered: true`
+   * so the caller skips the regular sendMessage step.
+   */
+  private async streamWithLLM(
+    character: CharacterContext,
+    userText: string,
+    userId: string,
+    botToken: string,
+    chatId: number,
+  ): Promise<ProcessedResult> {
+    const startTime = Date.now();
+
+    if (!llmService.hasProvider()) {
+      // Mirror processWithLLM's no-provider behaviour but deliver via sendMessage.
+      const text = `I'm <b>${this.escapeHtml(character.name)}</b>. LLM provider is not configured yet — please set OPENROUTER_API_KEY.`;
+      await sendMessage(botToken, { chat_id: chatId, text, parse_mode: 'HTML' });
+      return {
+        responseText: text,
+        inputTokens: 0,
+        outputTokens: 0,
+        responseTimeMs: Date.now() - startTime,
+        model: 'none',
+        isFallback: true,
+        delivered: true,
+      };
+    }
+
+    // Same prompt assembly as processWithLLM.
+    const history = await this.getConversationHistory(userId, character.characterId);
+    const protocols: string[] = [];
+    if (imageGenService.isAvailable()) protocols.push(PHOTO_PROTOCOL);
+    if (character.hasVoice && character.voiceStyle && ttsService.isAvailable()) {
+      protocols.push(VOICE_PROTOCOL);
+    }
+    const augmentedPrompt = protocols.length > 0
+      ? `${character.systemPrompt}\n\n${protocols.join('\n\n')}`
+      : character.systemPrompt;
+    const messages = llmService.buildMessages(augmentedPrompt, history, userText);
+    const safeTemperature = Math.max(0.3, character.creativity || 0.7);
+
+    // Draft ID — must be a non-zero random INT64 that is stable for the
+    // lifetime of this stream. Telegram rejects predictable / sequential
+    // IDs with RANDOM_ID_INVALID, so Date.now() does NOT work — it has to
+    // be a proper cryptographically random integer. Note: crypto.randomInt
+    // can only span up to 2^48 between min and max, so we cap there. 48
+    // bits of entropy is plenty for collision-free draft IDs.
+    const draftId = crypto.randomInt(1, 2 ** 48);
+
+    // Strip mid-stream artefacts that aren't valid as plain text. We don't
+    // apply parse_mode during streaming — partial HTML/Markdown (e.g. an
+    // unclosed <b>) errors out the draft call.
+    const stripForLiveDraft = (raw: string): string => {
+      return raw
+        .replace(/<photo>[\s\S]*?(<\/photo>|$)/gi, '') // suppress in-flight photo tags
+        .replace(/<\/?[a-z][^>]*>?/gi, '') // strip any other HTML tags
+        .trim();
+    };
+
+    // Helper that posts the current accumulated text as a draft frame. Soft-
+    // fail: a draft post that errors (rate limit, transient 5xx) is non-fatal
+    // — we just skip this frame and try again on the next chunk.
+    const postDraft = async (text: string, parseMode?: 'HTML'): Promise<boolean> => {
+      try {
+        await sendMessageDraft(botToken, {
+          chat_id: chatId,
+          draft_id: draftId,
+          text,
+          ...(parseMode ? { parse_mode: parseMode } : {}),
+        });
+        return true;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '';
+        if (msg.includes('not modified')) return true; // identical to last frame
+        return false;
+      }
+    };
+
+    // Open the draft with a placeholder so the user sees the typing cursor
+    // immediately even if the first token takes a second or two.
+    let draftOpened = false;
+    try {
+      await sendMessageDraft(botToken, {
+        chat_id: chatId,
+        draft_id: draftId,
+        text: '…',
+      });
+      draftOpened = true;
+    } catch (err) {
+      // Old bot token / older API / Bad Request → fall back to non-streaming.
+      const msg = err instanceof Error ? err.message : String(err);
+      logger.warn(
+        { err: msg.slice(0, 200), chatId },
+        'sendMessageDraft unsupported — falling back to non-streaming chat()',
+      );
+    }
+
+    if (!draftOpened) {
+      const fallback = await llmService.chat({ messages, temperature: safeTemperature });
+      await sendMessage(botToken, {
+        chat_id: chatId,
+        text: fallback.text,
+        parse_mode: 'HTML',
+      }).catch(() => {});
+      return {
+        responseText: fallback.text,
+        inputTokens: fallback.inputTokens,
+        outputTokens: fallback.outputTokens,
+        responseTimeMs: Date.now() - startTime,
+        model: fallback.model,
+        isFallback: fallback.isFallback === true,
+        delivered: true,
+      };
+    }
+
+    let accumulated = '';
+    let lastFrameAt = 0;
+    let lastFrameText = '…';
+    let inputTokens = 0;
+    let outputTokens = 0;
+    let model = 'unknown';
+    let streamFailed = false;
+    let streamErrorMsg = '';
+
+    // Throttle frame posts — Telegram animates the diff client-side, so we
+    // don't need 1s edit intervals, but we also shouldn't fire one HTTP call
+    // per token. 200ms = 5 frames/sec, which keeps animations smooth without
+    // hammering the Bot API.
+    const FRAME_INTERVAL_MS = 200;
+
+    try {
+      for await (const chunk of llmService.chatStream({
+        messages,
+        temperature: safeTemperature,
+      })) {
+        if (chunk.text) accumulated += chunk.text;
+        if (chunk.inputTokens != null) inputTokens = chunk.inputTokens;
+        if (chunk.outputTokens != null) outputTokens = chunk.outputTokens;
+        if (chunk.model) model = chunk.model;
+
+        const now = Date.now();
+        if (now - lastFrameAt >= FRAME_INTERVAL_MS && accumulated) {
+          const liveText = stripForLiveDraft(accumulated);
+          if (liveText && liveText !== lastFrameText) {
+            const ok = await postDraft(liveText);
+            if (ok) {
+              lastFrameText = liveText;
+              lastFrameAt = now;
+            }
+          }
+        }
+
+        if (chunk.done) break;
+      }
+    } catch (err) {
+      streamErrorMsg = err instanceof Error ? err.message : String(err);
+      logger.warn({ err: streamErrorMsg, chatId }, 'LLM stream interrupted');
+      streamFailed = true;
+    }
+
+    // Stream failed before any text arrived (typical: 429 on Euryale).
+    // chatStream() has no model-fallback chain — chat() does. Retry via the
+    // non-streaming path which walks Euryale 3.3 → 3.1 → Hermes. The draft
+    // we already opened renders the eventual reply when we land the final
+    // frame, so the user sees one smooth message.
+    if (streamFailed && !accumulated) {
+      logger.info(
+        { chatId, error: streamErrorMsg.slice(0, 200) },
+        'Stream failed early — falling back to non-streaming chat()',
+      );
+      try {
+        const fallbackResp = await llmService.chat({
+          messages,
+          temperature: safeTemperature,
+        });
+        const text = fallbackResp.text;
+        // Persist the final reply with a real sendMessage (drafts expire).
+        try {
+          await sendMessage(botToken, { chat_id: chatId, text, parse_mode: 'HTML' });
+        } catch {
+          await sendMessage(botToken, { chat_id: chatId, text }).catch(() => {});
+        }
+        return {
+          responseText: text,
+          inputTokens: fallbackResp.inputTokens,
+          outputTokens: fallbackResp.outputTokens,
+          responseTimeMs: Date.now() - startTime,
+          model: fallbackResp.model,
+          isFallback: fallbackResp.isFallback === true,
+          delivered: true,
+        };
+      } catch (err) {
+        logger.error({ err, chatId }, 'Non-streaming fallback also failed');
+        const fallbackMsg = "I'm having trouble connecting right now. Please try again in a moment!";
+        await sendMessage(botToken, { chat_id: chatId, text: fallbackMsg }).catch(() => {});
+        return {
+          responseText: fallbackMsg,
+          inputTokens, outputTokens,
+          responseTimeMs: Date.now() - startTime,
+          model,
+          isFallback: true,
+          delivered: true,
+        };
+      }
+    }
+
+    // Photo-tag clean-up. Streaming runs only when the user didn't ask for a
+    // photo, so any stray <photo> tag is the model going off-script — strip.
+    const finalText =
+      accumulated.replace(/<photo>[\s\S]*?<\/photo>/gi, '').trim() || lastFrameText;
+
+    // Drafts are ephemeral — they auto-expire ~30s after the last frame and
+    // are NOT persisted in chat history. To leave the reply in the user's
+    // chat we have to send a real message with the final text. Send that
+    // first (the draft and the persisted message look identical because the
+    // text is the same, so the user perceives one smooth handoff).
+    try {
+      await sendMessage(botToken, {
+        chat_id: chatId,
+        text: finalText,
+        parse_mode: 'HTML',
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      logger.warn({ err: msg, chatId }, 'Final sendMessage failed — retrying plain');
+      await sendMessage(botToken, {
+        chat_id: chatId,
+        text: finalText,
+      }).catch(() => {});
+    }
+
+    return {
+      responseText: finalText,
+      inputTokens,
+      outputTokens,
+      responseTimeMs: Date.now() - startTime,
+      model,
+      isFallback: false,
+      delivered: true,
     };
   }
 

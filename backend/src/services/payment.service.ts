@@ -38,56 +38,112 @@ export interface EnergyProduct {
 export interface SubscriptionProduct {
   id: string;
   type: 'subscription';
+  /** Short tier name shown in UI (Mini, Lite, Base, Pro, Ultra). */
   label: string;
   description: string;
   starsPrice: number;
+  /** Energy granted on each successful charge (monthly). */
+  energyAmount: number;
   periodSeconds: number;
+  /** Marketing label — at most one tier should set this. */
+  popular?: boolean;
 }
 
 export type Product = EnergyProduct | SubscriptionProduct;
 
+const MONTH_SECONDS = 2_592_000; // 30 days
+
 /**
- * Energy packs available for purchase.
- * Each pack targets a specific character.
+ * One-shot energy packs. Same ⚡/Star rate as subscriptions (5⚡/Star) — the
+ * subscription advantage is recurring delivery, not a discount.
  */
 const ENERGY_PRODUCTS: EnergyProduct[] = [
   {
-    id: 'energy_20',
+    id: 'energy_small',
     type: 'energy',
-    label: '20 Messages',
-    description: '20 messages to chat with this character',
-    starsPrice: 10,
-    energyAmount: 20,
+    label: 'Small',
+    description: '750 energy — enough for ~750 chats',
+    starsPrice: 150,
+    energyAmount: 750,
     bonusPercent: 0,
   },
   {
-    id: 'energy_50',
+    id: 'energy_medium',
     type: 'energy',
-    label: '50 Messages',
-    description: '50 messages — 25% more value',
-    starsPrice: 20,
-    energyAmount: 50,
-    bonusPercent: 25,
+    label: 'Medium',
+    description: '1,750 energy — best for regular chatters',
+    starsPrice: 350,
+    energyAmount: 1750,
+    bonusPercent: 0,
   },
   {
-    id: 'energy_150',
+    id: 'energy_large',
     type: 'energy',
-    label: '150 Messages',
-    description: '150 messages — best value!',
-    starsPrice: 50,
-    energyAmount: 150,
-    bonusPercent: 50,
+    label: 'Large',
+    description: '3,500 energy — power users',
+    starsPrice: 700,
+    energyAmount: 3500,
+    bonusPercent: 0,
   },
 ];
 
-const PLUS_SUBSCRIPTION: SubscriptionProduct = {
-  id: 'plus_monthly',
-  type: 'subscription',
-  label: 'Plus Monthly',
-  description: 'Plus subscription: 50 daily messages, voice replies, photo generation',
-  starsPrice: 75,
-  periodSeconds: 2592000, // 30 days
-};
+/**
+ * Recurring monthly subscriptions. Each tier grants `energyAmount` to the
+ * user's bonus pool every billing cycle and keeps `isPlus` active.
+ *
+ * Pricing model (verified against current API costs, May 2026):
+ *   Stars → USD:  1⭐ = $0.020 (user) / $0.013 (platform after Telegram cut)
+ *   Energy rate:  5⚡ per ⭐ across all tiers
+ *   Profit split: 50/50 platform/bot-owner after API + 20% Telegram referral
+ */
+const SUBSCRIPTION_PRODUCTS: SubscriptionProduct[] = [
+  {
+    id: 'sub_mini',
+    type: 'subscription',
+    label: 'Mini',
+    description: '750 energy/month — entry tier',
+    starsPrice: 150,
+    energyAmount: 750,
+    periodSeconds: MONTH_SECONDS,
+  },
+  {
+    id: 'sub_lite',
+    type: 'subscription',
+    label: 'Lite',
+    description: '1,750 energy/month',
+    starsPrice: 350,
+    energyAmount: 1750,
+    periodSeconds: MONTH_SECONDS,
+  },
+  {
+    id: 'sub_base',
+    type: 'subscription',
+    label: 'Base',
+    description: '3,500 energy/month — most popular',
+    starsPrice: 700,
+    energyAmount: 3500,
+    periodSeconds: MONTH_SECONDS,
+    popular: true,
+  },
+  {
+    id: 'sub_pro',
+    type: 'subscription',
+    label: 'Pro',
+    description: '7,000 energy/month',
+    starsPrice: 1400,
+    energyAmount: 7000,
+    periodSeconds: MONTH_SECONDS,
+  },
+  {
+    id: 'sub_ultra',
+    type: 'subscription',
+    label: 'Ultra',
+    description: '12,500 energy/month — heaviest users',
+    starsPrice: 2500,
+    energyAmount: 12500,
+    periodSeconds: MONTH_SECONDS,
+  },
+];
 
 // ============================================================================
 // SERVICE
@@ -102,12 +158,20 @@ class PaymentService {
     return ENERGY_PRODUCTS;
   }
 
+  getSubscriptionProducts(): SubscriptionProduct[] {
+    return SUBSCRIPTION_PRODUCTS;
+  }
+
+  /**
+   * @deprecated kept for callers that still expect a single subscription.
+   * Returns the "popular" tier (Base) when one exists, otherwise the first.
+   */
   getSubscriptionProduct(): SubscriptionProduct {
-    return PLUS_SUBSCRIPTION;
+    return SUBSCRIPTION_PRODUCTS.find((s) => s.popular) ?? SUBSCRIPTION_PRODUCTS[0]!;
   }
 
   getAllProducts(): Product[] {
-    return [...ENERGY_PRODUCTS, PLUS_SUBSCRIPTION];
+    return [...ENERGY_PRODUCTS, ...SUBSCRIPTION_PRODUCTS];
   }
 
   getProductById(productId: string): Product | undefined {
@@ -140,7 +204,7 @@ class PaymentService {
     }
 
     if (product.type === 'subscription') {
-      return this.createPlusInvoice(userId);
+      return this.createSubscriptionInvoice(userId, productId);
     }
 
     throw new PaymentError('Unknown product type', 'INVALID_PRODUCT');
@@ -231,18 +295,22 @@ class PaymentService {
   }
 
   /**
-   * Create an invoice link for a Plus subscription.
+   * Create an invoice link for a subscription tier (Mini/Lite/Base/Pro/Ultra).
    */
-  async createPlusInvoice(
+  async createSubscriptionInvoice(
     userId: string,
+    productId: string,
   ): Promise<{ invoiceLink: string; transactionId: string; expiresAt: string }> {
-    const product = PLUS_SUBSCRIPTION;
+    const product = SUBSCRIPTION_PRODUCTS.find((s) => s.id === productId);
+    if (!product) {
+      throw new PaymentError('Invalid subscription tier', 'INVALID_PRODUCT');
+    }
 
-    // Check if user already has active Plus
+    // Block duplicate active subs — users must cancel + wait for current period to end.
     const user = await userService.getUserById(userId);
     if (user?.isPlus && user.plusExpiresAt && user.plusExpiresAt > new Date()) {
       throw new PaymentError(
-        'You already have an active Plus subscription',
+        'You already have an active subscription. Cancel auto-renewal first or wait for it to expire.',
         'ALREADY_SUBSCRIBED',
       );
     }
@@ -251,23 +319,24 @@ class PaymentService {
 
     const expiresAt = new Date(Date.now() + PaymentService.INVOICE_TTL_MS);
 
-    // Create pending transaction
+    // Create pending transaction. Tier id lives in invoicePayload so the
+    // success handler knows which energy grant to apply.
     const transaction = await prisma.starTransaction.create({
       data: {
         userId,
         type: 'PLUS_SUBSCRIPTION',
         status: 'PENDING',
         starsAmount: product.starsPrice,
-        invoicePayload: this.buildPayload('plus', { userId }),
-        metadata: { expiresAt: expiresAt.toISOString() },
+        energyAmount: product.energyAmount,
+        invoicePayload: this.buildPayload('sub', { userId, productId: product.id }),
+        metadata: { expiresAt: expiresAt.toISOString(), tier: product.id },
       },
     });
 
-    // Create subscription invoice — clean up on failure
     let invoiceLink: string;
     try {
       invoiceLink = await createInvoiceLink(env.TELEGRAM_BOT_TOKEN, {
-        title: product.label,
+        title: `${product.label} — Agent Launchpad`,
         description: product.description,
         payload: transaction.invoicePayload!,
         prices: [{ label: product.label, amount: product.starsPrice }],
@@ -287,9 +356,19 @@ class PaymentService {
       throw error;
     }
 
-    logger.info({ userId, transactionId: transaction.id }, 'Plus invoice created');
+    logger.info(
+      { userId, productId: product.id, transactionId: transaction.id },
+      'Subscription invoice created',
+    );
 
     return { invoiceLink, transactionId: transaction.id, expiresAt: expiresAt.toISOString() };
+  }
+
+  /** @deprecated use createSubscriptionInvoice instead */
+  async createPlusInvoice(
+    userId: string,
+  ): Promise<{ invoiceLink: string; transactionId: string; expiresAt: string }> {
+    return this.createSubscriptionInvoice(userId, this.getSubscriptionProduct().id);
   }
 
   // ========================================================================
@@ -331,7 +410,7 @@ class PaymentService {
 
       if (!transaction) {
         // Payload might be from a subscription renewal — allow it
-        if (parsed.type === 'plus') {
+        if (parsed.type === 'plus' || parsed.type === 'sub') {
           await tgAnswerPreCheckout(env.TELEGRAM_BOT_TOKEN, query.id, true);
           return;
         }
@@ -420,8 +499,9 @@ class PaymentService {
 
     if (parsed.type === 'energy') {
       await this.processEnergyPayment(user.id, telegramUserId, chargeId, payment, parsed);
-    } else if (parsed.type === 'plus') {
-      await this.processSubscriptionPayment(user.id, telegramUserId, chargeId, payment);
+    } else if (parsed.type === 'sub' || parsed.type === 'plus') {
+      // `plus` is the legacy single-tier payload; treat as Base tier.
+      await this.processSubscriptionPayment(user.id, telegramUserId, chargeId, payment, parsed);
     } else {
       logger.warn({ payload, chargeId }, 'Unknown payment type');
     }
@@ -587,8 +667,8 @@ class PaymentService {
         await sendMessage(env.TELEGRAM_BOT_TOKEN, {
           chat_id: Number(user.telegramId),
           text:
-            `⏰ Your Plus subscription expires on ${expDate}.\n\n` +
-            `If auto-renewal is on, you're all set! Otherwise, renew to keep your 50 daily messages and Plus perks.`,
+            `⏰ Your subscription expires on ${expDate}.\n\n` +
+            `If auto-renewal is on, you're all set! Otherwise, renew to keep your monthly energy.`,
         });
 
         // Mark reminder sent (TTL = 48h to avoid resending)
@@ -660,11 +740,10 @@ class PaymentService {
     await energyService.addBonusEnergy(userId, product.energyAmount);
 
     if (characterId) {
-      await prisma.character.update({
-        where: { id: characterId },
-        data: { totalRevenue: { increment: payment.total_amount } },
-      }).catch((err) => logger.error({ err, characterId }, 'Failed to update character revenue'));
-
+      // Note: character.totalRevenue is now incremented per consumed-⚡ via
+      // revenueService.attributePaidMessage — NOT here on the purchase. The
+      // purchase is just a top-up; revenue accrues to whichever bot the user
+      // actually spends the energy on.
       analyticsService.trackPaymentEvent(characterId, userId, 'energy', payment.total_amount).catch(() => {});
     }
 
@@ -694,12 +773,44 @@ class PaymentService {
     telegramUserId: number,
     chargeId: string,
     payment: TgSuccessfulPayment,
+    parsed: { type: string; data: Record<string, string> },
   ): Promise<void> {
     const expiresAt = payment.subscription_expiration_date
       ? new Date(payment.subscription_expiration_date * 1000)
-      : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000); // 30 days from now
+      : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
 
-    // Record the transaction
+    // Resolve which tier this is. Renewals don't carry our `productId` payload
+    // because Telegram replays the original invoicePayload — but tier_id is
+    // also stashed in the original transaction's metadata for lookup.
+    const productId = parsed.data.productId;
+    let tier = productId
+      ? SUBSCRIPTION_PRODUCTS.find((s) => s.id === productId)
+      : undefined;
+
+    if (!tier) {
+      // Try to recover tier from a prior transaction with the same payload.
+      const prior = await prisma.starTransaction.findFirst({
+        where: { userId, invoicePayload: payment.invoice_payload, type: 'PLUS_SUBSCRIPTION' },
+        orderBy: { createdAt: 'desc' },
+      });
+      const priorTier = (prior?.metadata as Record<string, unknown> | null)?.tier as string | undefined;
+      tier = priorTier ? SUBSCRIPTION_PRODUCTS.find((s) => s.id === priorTier) : undefined;
+    }
+
+    // Final fallback: legacy `plus` payload or anything we can't resolve →
+    // pick the tier whose starsPrice matches the charge.
+    if (!tier) {
+      tier = SUBSCRIPTION_PRODUCTS.find((s) => s.starsPrice === payment.total_amount);
+    }
+
+    if (!tier) {
+      logger.error(
+        { userId, chargeId, amount: payment.total_amount, payload: payment.invoice_payload },
+        'Cannot resolve subscription tier — granting Base by default',
+      );
+      tier = SUBSCRIPTION_PRODUCTS.find((s) => s.id === 'sub_base')!;
+    }
+
     await prisma.starTransaction.upsert({
       where: { telegramPaymentId: chargeId },
       create: {
@@ -709,8 +820,10 @@ class PaymentService {
         type: 'PLUS_SUBSCRIPTION',
         status: 'COMPLETED',
         starsAmount: payment.total_amount,
+        energyAmount: tier.energyAmount,
         completedAt: new Date(),
         metadata: {
+          tier: tier.id,
           isRecurring: payment.is_recurring ?? false,
           isFirstRecurring: payment.is_first_recurring ?? false,
           expiresAt: expiresAt.toISOString(),
@@ -719,8 +832,10 @@ class PaymentService {
       update: {
         telegramPaymentId: chargeId,
         status: 'COMPLETED',
+        energyAmount: tier.energyAmount,
         completedAt: new Date(),
         metadata: {
+          tier: tier.id,
           isRecurring: payment.is_recurring ?? false,
           isFirstRecurring: payment.is_first_recurring ?? false,
           expiresAt: expiresAt.toISOString(),
@@ -728,7 +843,7 @@ class PaymentService {
       },
     });
 
-    // Activate Plus
+    // Activate / extend subscription + grant monthly energy.
     await prisma.user.update({
       where: { id: userId },
       data: {
@@ -736,25 +851,28 @@ class PaymentService {
         plusExpiresAt: expiresAt,
       },
     });
+    await energyService.addBonusEnergy(userId, tier.energyAmount);
 
-    // Track subscription payment in analytics (no specific character)
-    analyticsService.trackPaymentEvent('platform', userId, 'subscription', payment.total_amount).catch(() => {});
+    analyticsService
+      .trackPaymentEvent('platform', userId, 'subscription', payment.total_amount)
+      .catch(() => {});
 
     const label = payment.is_first_recurring
-      ? 'Plus subscription activated'
+      ? `${tier.label} subscription activated`
       : payment.is_recurring
-        ? 'Plus subscription renewed'
-        : 'Plus subscription activated (one-time)';
+        ? `${tier.label} subscription renewed`
+        : `${tier.label} subscription activated`;
 
-    // Send confirmation to user
     await this.sendPaymentConfirmation(telegramUserId, 'plus', {
+      tier: tier.label,
+      energy: tier.energyAmount,
       stars: payment.total_amount,
       expiresAt: expiresAt.toISOString(),
       isRenewal: !!payment.is_recurring && !payment.is_first_recurring,
     });
 
     logger.info(
-      { userId, telegramUserId, chargeId, expiresAt: expiresAt.toISOString() },
+      { userId, telegramUserId, chargeId, tier: tier.id, energy: tier.energyAmount, expiresAt: expiresAt.toISOString() },
       label,
     );
   }
@@ -837,7 +955,7 @@ class PaymentService {
       if (type === 'energy') {
         text =
           `✅ Payment received!\n\n` +
-          `⚡ ${data.energy} messages added for ${data.characterName}.\n` +
+          `⚡ ${data.energy} energy added.\n` +
           `💫 ${data.stars} Stars charged.\n\n` +
           `Go chat now!`;
       } else if (type === 'plus' && data.isRenewal) {
@@ -845,8 +963,8 @@ class PaymentService {
           month: 'short', day: 'numeric', year: 'numeric',
         });
         text =
-          `✅ Plus renewed!\n\n` +
-          `⭐ Your Plus subscription has been renewed.\n` +
+          `✅ ${data.tier} renewed!\n\n` +
+          `⚡ ${data.energy} energy credited.\n` +
           `📅 Active until ${expDate}.\n` +
           `💫 ${data.stars} Stars charged.`;
       } else {
@@ -854,11 +972,10 @@ class PaymentService {
           month: 'short', day: 'numeric', year: 'numeric',
         });
         text =
-          `✅ Welcome to Plus!\n\n` +
-          `⭐ Your Plus subscription is now active.\n` +
-          `📅 Active until ${expDate}.\n` +
-          `💫 ${data.stars} Stars charged.\n\n` +
-          `You now get 50 daily messages, voice replies, and more!`;
+          `✅ ${data.tier} active!\n\n` +
+          `⚡ ${data.energy} energy credited.\n` +
+          `📅 Renews on ${expDate}.\n` +
+          `💫 ${data.stars} Stars charged.`;
       }
 
       await sendMessage(env.TELEGRAM_BOT_TOKEN, {

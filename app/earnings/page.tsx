@@ -21,6 +21,7 @@ import {
 } from "lucide-react"
 import { BottomNav } from "@/components/app-shell"
 import { useAuth } from "@/lib/telegram/auth"
+import { useTelegram } from "@/lib/telegram/provider"
 import { useBackButton } from "@/lib/telegram/hooks"
 import { useRouter } from "next/navigation"
 import {
@@ -49,11 +50,15 @@ const SummaryCard = memo(function SummaryCard({
     pendingWithdrawal: number
     totalWithdrawn: number
     characterCount: number
+    minWithdrawal: number
   }
   onWithdraw: () => void
   isRequesting: boolean
 }) {
   const { t } = useTranslation()
+  const belowMin = summary.unpaidBalance < summary.minWithdrawal
+  const canWithdraw = !isRequesting && !belowMin && summary.unpaidBalance > 0
+
   return (
     <div className="bg-gradient-to-br from-primary/20 to-secondary/20 rounded-2xl p-4 border border-primary/30">
       <div className="flex items-center justify-between mb-4">
@@ -66,7 +71,7 @@ const SummaryCard = memo(function SummaryCard({
         </div>
         <button
           onClick={onWithdraw}
-          disabled={isRequesting || summary.unpaidBalance <= 0}
+          disabled={!canWithdraw}
           className="px-4 py-2 rounded-xl bg-primary text-primary-foreground text-sm font-medium hover:opacity-90 transition-opacity disabled:opacity-50 flex items-center gap-2"
         >
           {isRequesting ? (
@@ -92,6 +97,13 @@ const SummaryCard = memo(function SummaryCard({
           <div className="text-[10px] text-muted-foreground">{t('earnings.characters')}</div>
         </div>
       </div>
+
+      {belowMin && summary.unpaidBalance > 0 && (
+        <div className="flex items-center gap-2 mt-3 text-xs text-muted-foreground">
+          <AlertCircle className="w-3 h-3" />
+          {(summary.minWithdrawal - summary.unpaidBalance).toLocaleString()} more {t('common.stars')} to reach the {summary.minWithdrawal.toLocaleString()}⭐ withdrawal minimum.
+        </div>
+      )}
 
       {summary.pendingWithdrawal > 0 && (
         <div className="flex items-center gap-2 mt-3 text-xs text-warning">
@@ -142,7 +154,14 @@ const CharacterEarningsTable = memo(function CharacterEarningsTable({
           return (
             <div key={e.characterId} className="px-3 py-3">
               <div className="flex items-center justify-between mb-1.5">
-                <span className="text-sm font-medium truncate max-w-[60%]">{e.characterName}</span>
+                <span className={`text-sm font-medium truncate max-w-[60%] flex items-center gap-1.5 ${e.isDeleted ? "text-muted-foreground" : ""}`}>
+                  {e.characterName}
+                  {e.isDeleted && (
+                    <span className="text-[9px] px-1.5 py-0.5 rounded bg-muted text-muted-foreground font-normal">
+                      deleted
+                    </span>
+                  )}
+                </span>
                 <span className="text-sm font-bold flex items-center gap-1">
                   {e.creatorShare.toLocaleString()}
                   <Star className="w-3 h-3 text-primary" />
@@ -242,67 +261,6 @@ const RevenueTrend = memo(function RevenueTrend({
       <div className="flex justify-between mt-1.5 text-[9px] text-muted-foreground">
         <span>{dailyData[0]?.[0]?.slice(5)}</span>
         <span>{dailyData[dailyData.length - 1]?.[0]?.slice(5)}</span>
-      </div>
-    </div>
-  )
-})
-
-// ============================================================================
-// COST BREAKDOWN
-// ============================================================================
-
-const CostBreakdown = memo(function CostBreakdown({
-  earnings,
-}: {
-  earnings: CharacterEarnings[]
-}) {
-  const { t } = useTranslation()
-  const totals = useMemo(() => {
-    let gross = 0, ai = 0, infra = 0, creator = 0;
-    for (const e of earnings) {
-      gross += e.grossRevenue;
-      ai += e.aiCosts;
-      infra += e.infraCosts;
-      creator += e.creatorShare;
-    }
-    return { gross, ai, infra, creator, platform: gross - ai - infra - creator };
-  }, [earnings])
-
-  if (totals.gross === 0) return null
-
-  const segments = [
-    { label: t('earnings.yourShare'), value: totals.creator, color: "bg-primary" },
-    { label: t('earnings.platform'), value: totals.platform, color: "bg-secondary" },
-    { label: t('earnings.aiCosts'), value: totals.ai, color: "bg-warning" },
-    { label: t('earnings.infrastructure'), value: totals.infra, color: "bg-muted-foreground" },
-  ].filter((s) => s.value > 0)
-
-  return (
-    <div className="bg-card rounded-2xl p-4 border border-border">
-      <h3 className="font-semibold text-sm mb-3">{t('earnings.revenueBreakdown')}</h3>
-
-      {/* Stacked bar */}
-      <div className="h-4 rounded-full overflow-hidden flex mb-3">
-        {segments.map((seg) => (
-          <div
-            key={seg.label}
-            className={`${seg.color} transition-all`}
-            style={{ width: `${(seg.value / totals.gross) * 100}%` }}
-          />
-        ))}
-      </div>
-
-      {/* Legend */}
-      <div className="grid grid-cols-2 gap-2">
-        {segments.map((seg) => (
-          <div key={seg.label} className="flex items-center gap-2">
-            <div className={`w-2.5 h-2.5 rounded-sm ${seg.color}`} />
-            <div>
-              <div className="text-xs font-medium">{seg.value.toLocaleString()} Stars</div>
-              <div className="text-[10px] text-muted-foreground">{seg.label}</div>
-            </div>
-          </div>
-        ))}
       </div>
     </div>
   )
@@ -429,24 +387,74 @@ const EarningsHistorySection = memo(function EarningsHistorySection({
 // ============================================================================
 
 function useExportCSV(earnings: CharacterEarnings[]) {
-  return useCallback(() => {
+  const { showAlert } = useTelegram()
+
+  return useCallback(async () => {
     if (earnings.length === 0) return
 
-    const header = "Character,Gross Revenue,AI Costs,Infra Costs,Net Revenue,Your Share,Messages,Users\n"
+    // Build CSV. Quote names so commas in display names don't break columns.
+    const esc = (v: string | number) => {
+      const s = String(v)
+      return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+    }
+    const header = "Character,Gross Revenue,AI Costs,Infra Costs,Net Revenue,Your Share,Messages,Users"
     const rows = earnings
       .map((e) =>
-        [e.characterName, e.grossRevenue, e.aiCosts, e.infraCosts, e.netRevenue, e.creatorShare, e.messageCount, e.uniqueUsers].join(","),
+        [e.characterName, e.grossRevenue, e.aiCosts, e.infraCosts, e.netRevenue, e.creatorShare, e.messageCount, e.uniqueUsers]
+          .map(esc)
+          .join(","),
       )
       .join("\n")
+    const csv = `${header}\n${rows}`
 
-    const blob = new Blob([header + rows], { type: "text/csv" })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement("a")
-    a.href = url
-    a.download = `earnings-${new Date().toISOString().slice(0, 10)}.csv`
-    a.click()
-    URL.revokeObjectURL(url)
-  }, [earnings])
+    // Telegram's in-app browser blocks programmatic <a download> on most
+    // platforms, so the canonical "click an invisible link" trick silently
+    // does nothing. The Mini App API doesn't expose a file save either —
+    // copying to the clipboard is the only path that works on every client
+    // (mobile + desktop, Telegram + standalone browsers).
+    let copied = false
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(csv)
+        copied = true
+      }
+    } catch {
+      // Some WebViews reject clipboard writes without a user gesture even
+      // though this IS a click handler. Fall through to the blob attempt.
+    }
+
+    // Best-effort blob download — works in standalone browsers and some
+    // desktop Telegram builds. Appending to <body> is required for the click
+    // event to fire on disconnected elements in certain WebViews.
+    let downloaded = false
+    try {
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8" })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement("a")
+      a.href = url
+      a.download = `earnings-${new Date().toISOString().slice(0, 10)}.csv`
+      a.style.display = "none"
+      document.body.appendChild(a)
+      a.click()
+      document.body.removeChild(a)
+      URL.revokeObjectURL(url)
+      downloaded = true
+    } catch {
+      // ignore — clipboard path is the fallback
+    }
+
+    if (copied) {
+      await showAlert(
+        downloaded
+          ? `Earnings CSV (${earnings.length} rows) downloaded and copied to clipboard.`
+          : `Earnings CSV (${earnings.length} rows) copied to clipboard. Paste into Sheets or Excel.`,
+      )
+    } else if (downloaded) {
+      await showAlert(`Earnings CSV (${earnings.length} rows) downloaded.`)
+    } else {
+      await showAlert("Couldn't export — your browser blocked both download and clipboard access.")
+    }
+  }, [earnings, showAlert])
 }
 
 // ============================================================================
@@ -527,9 +535,6 @@ export default function EarningsPage() {
 
         {/* Revenue Trend */}
         {!isLoading && <RevenueTrend history={history} />}
-
-        {/* Cost Breakdown */}
-        {!isLoading && <CostBreakdown earnings={earnings} />}
 
         {/* Per-Character Earnings */}
         {!isLoading && <CharacterEarningsTable earnings={earnings} />}

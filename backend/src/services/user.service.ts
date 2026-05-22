@@ -8,8 +8,11 @@ const logger = createChildLogger('user-service');
 
 // Default energy constants
 export const DEFAULT_FREE_ENERGY = 50; // Free messages for new users
-export const DAILY_FREE_ENERGY = 10; // Daily free messages for all users
-export const PLUS_DAILY_ENERGY = 50; // Daily free messages for Plus users
+// Daily free tier — does NOT accumulate (unused energy is lost at UTC midnight).
+// Purchased / subscription energy lives in `bonusEnergy` and is unaffected by
+// the daily reset; it's consumed only after the daily allotment runs out.
+export const DAILY_FREE_ENERGY = 10;
+export const PLUS_DAILY_ENERGY = 20;
 
 export interface UserProfile {
   id: string;

@@ -234,7 +234,7 @@ export default function CharacterDetailPage({ params }: { params: Promise<{ id: 
   const [reviewRating, setReviewRating] = useState(5)
   const [reviewText, setReviewText] = useState("")
   const { user } = useAuth()
-  const { openTelegramLink } = useTelegram()
+  const { openTelegramLink, shareUrl, showAlert } = useTelegram()
   const {
     reviews: apiReviews,
     ratingDistribution,
@@ -252,20 +252,36 @@ export default function CharacterDetailPage({ params }: { params: Promise<{ id: 
   }, [purchase, character?.id])
 
   const handleShare = useCallback(async () => {
-    if (navigator.share) {
-      try {
-        await navigator.share({
-          title: character?.name || "Character",
-          text: character?.tagline || "Check out this character!",
-          url: window.location.href,
-        })
-      } catch {
-        // User cancelled
-      }
-    } else {
-      await navigator.clipboard.writeText(window.location.href)
+    const botUsername = character?.botUsername
+    if (!botUsername) {
+      await showAlert("This character doesn't have a connected bot yet — nothing to share.")
+      return
     }
-  }, [character?.name, character?.tagline])
+
+    // t.me/<botUsername> is the canonical share link — recipients tap it and
+    // land directly in chat with the character bot.
+    const botUrl = `https://t.me/${botUsername}`
+    const text = character?.tagline
+      ? `${character.name} — ${character.tagline}`
+      : `Chat with ${character?.name ?? "this character"} on Telegram`
+
+    // shareUrl uses Telegram's native /share/url flow which always works
+    // inside the Mini App WebView (navigator.share does not).
+    try {
+      shareUrl(botUrl, text)
+      return
+    } catch {
+      // fall through to clipboard
+    }
+
+    // Fallback for environments where shareUrl can't post the event (rare).
+    try {
+      await navigator.clipboard.writeText(botUrl)
+      await showAlert(`Link copied: ${botUrl}`)
+    } catch {
+      await showAlert(`Share link: ${botUrl}`)
+    }
+  }, [character?.botUsername, character?.name, character?.tagline, shareUrl, showAlert])
 
   const handleFavorite = useCallback(async () => {
     const result = await toggleFavorite()

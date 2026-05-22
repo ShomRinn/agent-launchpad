@@ -40,16 +40,19 @@ async function startServer(): Promise<void> {
       paymentService.sendRenewalReminders().catch((err) => logger.error({ err }, 'Renewal reminder error'));
     }, 60 * 60 * 1000); // every hour
 
-    // Daily earnings + analytics aggregation (runs once at startup, then every 6 hours)
+    // Earnings + analytics maintenance (runs once at startup, then every 6 hours).
+    // Earnings themselves are written incrementally on each paid message
+    // (see revenueService.attributePaidMessage). This job only recomputes
+    // the `uniqueUsers` count which can't be deduplicated incrementally.
     const earningsTimer = setInterval(() => {
-      revenueService.aggregateYesterdaysEarnings().catch((err) => logger.error({ err }, 'Earnings aggregation error'));
+      revenueService.backfillYesterdayUniqueUsers().catch((err) => logger.error({ err }, 'uniqueUsers backfill error'));
       analyticsService.aggregateYesterdaysAnalytics().catch((err) => logger.error({ err }, 'Analytics aggregation error'));
     }, 6 * 60 * 60 * 1000);
 
     // Run once immediately on startup
     energyService.resetAllDailyEnergy().catch((err) => logger.error({ err }, 'Initial energy reset error'));
     userService.expirePlusSubscriptions().catch((err) => logger.error({ err }, 'Initial plus expiry error'));
-    revenueService.aggregateYesterdaysEarnings().catch((err) => logger.error({ err }, 'Initial earnings aggregation error'));
+    revenueService.backfillYesterdayUniqueUsers().catch((err) => logger.error({ err }, 'Initial uniqueUsers backfill error'));
     analyticsService.aggregateYesterdaysAnalytics().catch((err) => logger.error({ err }, 'Initial analytics aggregation error'));
     logger.info('✅ Periodic task scheduler started');
 

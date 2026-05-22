@@ -46,6 +46,15 @@ const envSchema = z.object({
   LLM_MAX_CONTEXT_MESSAGES: z.coerce.number().default(20),
   LLM_MAX_OUTPUT_TOKENS: z.coerce.number().default(1024),
 
+  // Stream LLM replies to Telegram via editMessageText. Adds "typing in
+  // real time" UX; falls back to single-send for voice / photo flows.
+  // Set false to disable instantly if the edit-rate-limit causes issues.
+  STREAM_RESPONSES: z.coerce.boolean().default(true),
+  // Minimum ms between editMessageText calls. Telegram's documented edit
+  // rate-limit policy was loosened in 2026 but ~1 edit/sec/chat is still
+  // the safe ceiling.
+  STREAM_EDIT_INTERVAL_MS: z.coerce.number().default(1100),
+
   // TTS
   ELEVENLABS_API_KEY: z.string().optional(),
 
@@ -54,6 +63,14 @@ const envSchema = z.object({
   REPLICATE_API_TOKEN: z.string().optional(),
   IMAGE_GEN_MODEL: z.string().default('black-forest-labs/flux-redux-dev'),
   IMAGE_GEN_MODEL_NSFW: z.string().default('lucataco/realistic-vision-v5.1'),
+
+  // Energy cost per action (1⚡ baseline = 1 chat reply). Voice/image are
+  // priced proportionally to their real API cost vs chat:
+  //   - Chat:  ~$0.0011 → 1⚡
+  //   - Voice: ~$0.0341 (×30) → 30⚡
+  //   - Image: ~$0.0261 (×24) → 15⚡ (subsidised to drive engagement)
+  ENERGY_COST_CHAT: z.coerce.number().default(1),
+  ENERGY_COST_VOICE: z.coerce.number().default(30),
   ENERGY_COST_IMAGE_GEN: z.coerce.number().default(15),
 
   // S3/R2 Storage
@@ -88,9 +105,21 @@ const envSchema = z.object({
   INFRASTRUCTURE_COST_PER_MESSAGE: z.coerce.number().default(0.0001),
 
   // Revenue
-  STARS_USD_RATE: z.coerce.number().default(0.02), // 1 Star ≈ $0.02
+  STARS_USD_RATE: z.coerce.number().default(0.02), // 1 Star ≈ $0.02 (user-side)
+  // Stars value to the platform after Telegram's Stars-to-USD conversion
+  // (Apple/Google cut + Fragment fees). Used to convert per-message creator
+  // earnings from USD into Stars for storage and payout.
+  PLATFORM_STARS_USD_RATE: z.coerce.number().default(0.013),
+  // Energy granted per Star. Matches the 5⚡/⭐ rate used in payment.service.ts.
+  ENERGY_PER_STAR: z.coerce.number().default(5),
+  // Telegram Affiliate Programs referral share (% of dev revenue paid to referrer).
+  // Platform pays this out of its own cut, not the bot owner's.
+  REFERRAL_SHARE_RATE: z.coerce.number().default(0.20),
   CREATOR_REVENUE_SHARE: z.coerce.number().default(0.50), // 50% to creator
-  MIN_WITHDRAWAL_STARS: z.coerce.number().default(100), // minimum payout
+  // Minimum withdrawal amount in Stars. Spam guard — payouts cost the
+  // platform admin time and an API call to Fragment, so we don't want a
+  // creator firing one-Star withdrawals. 250⭐ ≈ $3.25 to the creator.
+  MIN_WITHDRAWAL_STARS: z.coerce.number().default(250),
 
   // Admin
   ADMIN_TELEGRAM_IDS: z.string().default(''), // comma-separated Telegram IDs

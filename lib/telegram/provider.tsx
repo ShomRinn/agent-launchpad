@@ -454,9 +454,12 @@ export function TelegramProvider({
 
   const shareUrl = useCallback((url: string, text?: string) => {
     try {
-      const shareText = text ? `${text}\n${url}` : url;
+      // Telegram's /share/url already renders the `url` param on a line of
+      // its own — DON'T append the URL to `text` or it shows up twice.
+      const params = new URLSearchParams({ url });
+      if (text) params.set('text', text);
       postEvent('web_app_open_tg_link', {
-        path_full: `/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(shareText)}`,
+        path_full: `/share/url?${params.toString()}`,
       });
     } catch (error) {
       console.error('[Telegram] Failed to share URL:', error);

@@ -26,11 +26,18 @@ export interface SubscriptionProduct {
   label: string;
   description: string;
   starsPrice: number;
+  /** Energy granted on each successful charge (monthly). */
+  energyAmount: number;
   periodSeconds: number;
+  /** Marketing flag — at most one tier in the list should set this. */
+  popular?: boolean;
 }
 
 export interface ProductCatalog {
   energy: EnergyProduct[];
+  /** Full list of subscription tiers (Mini, Lite, Base, Pro, Ultra). */
+  subscriptions: SubscriptionProduct[];
+  /** Recommended default tier — kept for older callers. */
   subscription: SubscriptionProduct;
 }
 

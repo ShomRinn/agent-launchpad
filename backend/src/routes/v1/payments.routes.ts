@@ -18,16 +18,19 @@ const router: IRouter = Router();
 // VALIDATION SCHEMAS
 // ============================================================================
 
+// Product IDs are loosely validated as strings — the service layer is the
+// source of truth for valid IDs and will reject unknown ones with a clear
+// PaymentError. Hardcoding the enum here just creates two places to update.
 const createInvoiceSchema = {
   body: z.object({
-    productId: z.enum(['energy_20', 'energy_50', 'energy_150', 'plus_monthly']),
+    productId: z.string().min(1).max(64),
     characterId: z.string().optional(),
   }),
 };
 
 const createEnergyInvoiceSchema = {
   body: z.object({
-    productId: z.enum(['energy_20', 'energy_50', 'energy_150']),
+    productId: z.string().min(1).max(64),
     characterId: z.string().optional(),
   }),
 };
@@ -105,9 +108,14 @@ router.post('/webhook', async (req: Request, res: Response) => {
  * Get the product catalog (energy packs + subscription).
  */
 router.get('/products', (_req: Request, res: Response) => {
+  const subscriptions = paymentService.getSubscriptionProducts();
+  const defaultSub = paymentService.getSubscriptionProduct();
   sendSuccess(res, {
     energy: paymentService.getEnergyProducts(),
-    subscription: paymentService.getSubscriptionProduct(),
+    subscriptions,
+    // Back-compat: older clients only know about a single `subscription` —
+    // return the recommended ("popular") tier there.
+    subscription: defaultSub,
   });
 });
 
@@ -118,7 +126,7 @@ router.get('/products', (_req: Request, res: Response) => {
 /**
  * POST /payments/invoice
  * Unified invoice creation endpoint.
- * Body: { productId: "energy_20" | ... | "plus_monthly", characterId?: string }
+ * Body: { productId: "energy_small" | "sub_base" | ..., characterId?: string }
  * Returns: { invoiceLink, transactionId, expiresAt }
  */
 router.post(

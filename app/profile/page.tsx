@@ -33,6 +33,7 @@ import {
   useCancelSubscription,
   usePaymentHistory,
   type EnergyProduct,
+  type SubscriptionProduct,
 } from "@/hooks/use-payments"
 import { useEarningsSummary } from "@/hooks/use-earnings"
 
@@ -77,7 +78,12 @@ const EnergyBar = memo(function EnergyBar({
       </div>
 
       <div className="text-xs text-muted-foreground">
-        {total} {t('profile.dailyMessages')}
+        {total} {t('profile.energyAvailable')}
+        {bonusEnergy > 0 && (
+          <span className="ml-1 text-[10px] opacity-70">
+            ({dailyRemaining} {t('profile.energyDailyShort')} + {bonusEnergy} {t('profile.energyBonusShort')})
+          </span>
+        )}
       </div>
 
       <p className="text-[10px] text-muted-foreground text-center mt-3">
@@ -137,58 +143,52 @@ const PlusStatusCard = memo(function PlusStatusCard({
   )
 })
 
-const PlusPromoCard = memo(function PlusPromoCard({
+const SubscriptionTiersSection = memo(function SubscriptionTiersSection({
+  tiers,
   onSubscribe,
   isPurchasing,
-  price,
 }: {
-  onSubscribe: () => void
+  tiers: SubscriptionProduct[]
+  onSubscribe: (productId: string) => void
   isPurchasing: boolean
-  price: number
 }) {
   const { t } = useTranslation()
-  const benefits = [
-    { icon: Zap, text: t('profile.plusPromo.benefit1') },
-    { icon: Sparkles, text: t('profile.plusPromo.benefit2') },
-    { icon: Star, text: t('profile.plusPromo.benefit3') },
-    { icon: Gift, text: t('profile.plusPromo.benefit4') },
-  ]
+  if (tiers.length === 0) return null
 
   return (
-    <div className="bg-gradient-to-br from-primary/20 to-secondary/20 rounded-2xl p-4 border border-primary/30">
-      <div className="flex items-center gap-2 mb-3">
-        <div className="w-8 h-8 rounded-lg bg-primary flex items-center justify-center">
-          <Sparkles className="w-4 h-4 text-primary-foreground" />
-        </div>
-        <div>
-          <h3 className="font-semibold text-sm">{t('profile.plusPromo.title')}</h3>
-          <p className="text-xs text-muted-foreground">{price} {t('profile.plusPromo.starsPerMonth')}</p>
-        </div>
-      </div>
-
-      <div className="space-y-2 mb-4">
-        {benefits.map((b, i) => (
-          <div key={i} className="flex items-center gap-2">
-            <div className="w-5 h-5 rounded-full bg-success/20 flex items-center justify-center">
-              <Check className="w-3 h-3 text-success" />
+    <div>
+      <h3 className="font-semibold text-sm mb-2">{t('profile.plusPromo.title')}</h3>
+      <p className="text-xs text-muted-foreground mb-3">
+        {t('profile.plusPromo.benefit1')}
+      </p>
+      <div className="grid grid-cols-2 gap-2">
+        {tiers.map((tier) => (
+          <button
+            key={tier.id}
+            onClick={() => onSubscribe(tier.id)}
+            disabled={isPurchasing}
+            className={`relative p-3 rounded-xl border text-left transition-all hover:border-primary/50 disabled:opacity-50 ${
+              tier.popular
+                ? "bg-primary/10 border-primary"
+                : "bg-card border-border"
+            }`}
+          >
+            {tier.popular && (
+              <span className="absolute top-2 right-2 text-[9px] bg-primary text-primary-foreground px-1.5 py-0.5 rounded font-medium">
+                {t('profile.popular')}
+              </span>
+            )}
+            <div className="text-sm font-bold">{tier.label}</div>
+            <div className="text-lg font-bold mt-1">
+              {tier.energyAmount.toLocaleString()}
+              <span className="text-[10px] font-normal text-muted-foreground ml-1">⚡/mo</span>
             </div>
-            <span className="text-xs">{b.text}</span>
-          </div>
+            <div className="text-xs text-primary font-medium mt-1">
+              {tier.starsPrice} {t('common.stars')}
+            </div>
+          </button>
         ))}
       </div>
-
-      <button
-        onClick={onSubscribe}
-        disabled={isPurchasing}
-        className="w-full py-3 rounded-xl bg-primary text-primary-foreground text-sm font-semibold flex items-center justify-center gap-2 hover:opacity-90 transition-opacity disabled:opacity-50"
-      >
-        {isPurchasing ? (
-          <Loader2 className="w-4 h-4 animate-spin" />
-        ) : (
-          <Zap className="w-4 h-4" />
-        )}
-        {isPurchasing ? t('profile.plusPromo.processing') : t('profile.plusPromo.subscribe')}
-      </button>
     </div>
   )
 })
@@ -507,7 +507,9 @@ export default function ProfilePage() {
   const { cancel: cancelSub, isCancelling } = useCancelSubscription()
 
   const isPlusUser = user?.isPlus ?? false
-  const dailyMax = isPlusUser ? 50 : 10
+  // Free users get 10⚡/day; subscribers get 20⚡/day. Bonus pool (purchased /
+  // subscription energy) is separate and consumed only after the daily runs out.
+  const dailyMax = isPlusUser ? 20 : 10
   const dailyUsed = user?.dailyEnergyUsed ?? 0
   const dailyRemaining = Math.max(0, dailyMax - dailyUsed)
   const bonusEnergy = user?.bonusEnergy ?? 0
@@ -525,8 +527,8 @@ export default function ProfilePage() {
     ? new Date(user.createdAt).toLocaleDateString(language, { month: "long", year: "numeric" })
     : ""
 
-  const handleSubscribe = useCallback(async () => {
-    await purchase("plus_monthly")
+  const handleSubscribe = useCallback(async (productId: string) => {
+    await purchase(productId)
   }, [purchase])
 
   const handleBuyPack = useCallback(async (productId: string) => {
@@ -579,12 +581,12 @@ export default function ProfilePage() {
           />
         )}
 
-        {/* Plus Promo (free users only) */}
-        {!isPlusUser && (
-          <PlusPromoCard
+        {/* Subscription tiers (free users only) */}
+        {!isPlusUser && products?.subscriptions && (
+          <SubscriptionTiersSection
+            tiers={products.subscriptions}
             onSubscribe={handleSubscribe}
             isPurchasing={isPurchasing}
-            price={products?.subscription.starsPrice ?? 75}
           />
         )}
 
