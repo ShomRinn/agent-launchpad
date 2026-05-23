@@ -36,3 +36,6 @@ prisma/*.db-journal
 # Misc
 *.tgz
 .cache/
+
+# Runtime uploads (bind-mounted into docker, must not be committed)
+uploads/
