@@ -68,8 +68,13 @@ function getInitials(name: string): string {
   return name.split(/\s+/).slice(0, 2).map(w => w.charAt(0).toUpperCase()).join("")
 }
 
-function mapStatus(status: string, botStatus: string): "online" | "review" | "draft" | "paused" {
-  if (status === "PUBLISHED" && botStatus !== "OFFLINE") return "online"
+function mapStatus(status: string, _botStatus: string): "online" | "review" | "draft" | "paused" {
+  // Only DRAFT/UNPUBLISHED characters are "drafts". A PUBLISHED character whose
+  // bot instance happens to be OFFLINE is still published — previously this
+  // function mislabeled it as a draft because of an `&& botStatus !== "OFFLINE"`
+  // guard, which is what made already-published characters keep showing
+  // "Continue editing" on My Characters.
+  if (status === "PUBLISHED") return "online"
   if (status === "IN_REVIEW") return "review"
   if (status === "PAUSED") return "paused"
   return "draft"

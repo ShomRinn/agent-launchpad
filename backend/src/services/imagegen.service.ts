@@ -6,10 +6,10 @@ const logger = createChildLogger('imagegen-service');
 
 const REPLICATE_API_BASE = 'https://api.replicate.com/v1';
 
-// Replicate may take 10-30s for a Flux generation. SDXL models (Realistic
-// Vision, Proteus, etc.) routinely add 30-60s of cold-start before the actual
-// inference, so we budget enough headroom for the worst case.
-const PREDICTION_TIMEOUT_MS = 180_000;
+// Replicate timing notes: Lightning checkpoints @ 6-8 steps land in 15-30s
+// warm / ~1min cold. Full SDXL checkpoints (AnimagineXL, Dreamshaper, etc.)
+// at 25 steps land in 40-60s warm / ~2-3min cold. Budget for the worst case.
+const PREDICTION_TIMEOUT_MS = 240_000;
 const PREDICTION_POLL_INTERVAL_MS = 2_000;
 
 // Cached `latest_version.id` per model, refreshed every 6h. Replicate's
@@ -29,6 +29,91 @@ export interface ImageGenRequest {
   referenceImageUrl?: string | null;
   /** When true, route to the NSFW-permissive model. */
   isAdult?: boolean;
+  /** Creator-selected art style — appended to the prompt as keyword block. */
+  artStyle?: string | null;
+}
+
+// Keep keys in sync with the wizard's ART_STYLES list in app/create/page.tsx.
+// The frontend uses lowercased ids ("anime", "realistic", etc.); we normalize
+// anything else by lowercasing/trimming and falling back to no style suffix.
+//
+// Keywords are deliberately SHORT (2-3 hints, not 5-6) so the style nudges
+// the output without overpowering the avatar reference.
+const STYLE_PROMPT_SUFFIX: Record<string, string> = {
+  anime: 'anime art style',
+  realistic: 'photorealistic, cinematic lighting',
+  cartoon: 'cartoon illustration, stylized',
+  fantasy: 'fantasy art, painterly',
+};
+
+// Base "AI slop" negative — what we always want to push away (bad anatomy,
+// watermarks, etc). Style-specific anti-tokens are layered on top *only* when
+// the artStyle doesn't conflict with them. Without this gating, asking for an
+// anime portrait while telling the model "no anime, no cartoon, no illustration"
+// in the negative prompt made the negatives win and the output stayed photo-
+// realistic regardless of the artStyle the creator picked.
+const BASE_NEGATIVE =
+  'blurry, low quality, deformed, watermark, text, signature, extra limbs, ' +
+  'extra fingers, missing fingers, bad anatomy, gross proportions, mutated, ' +
+  'disfigured, low detail, soft focus, blurry background, jpeg artifacts, ' +
+  'compression artifacts, ' +
+  // Force solo portraits — the user IS the implied partner; never include
+  // a second person in the frame even if the character description leans
+  // romantic/possessive ("arm around a woman's waist" etc).
+  '2girls, 2boys, multiple people, multiple subjects, group, crowd, couple, ' +
+  'two people, three people, woman in background, man in background, ' +
+  'holding hands with, embracing someone, kissing someone, partner in frame';
+
+// Tags we add to the negative prompt to push the model *toward* a given
+// artStyle. For `realistic` we push hard against illustrated styles AND
+// plasticky AI-portrait tells. For other styles we keep the negative lean.
+const STYLE_NEGATIVE_SUFFIX: Record<string, string> = {
+  realistic: 'plastic skin, doll-like, waxy skin, cgi, 3d render, cartoon, illustration, painting, drawing, sketch, anime, oversaturated',
+  anime: 'photorealistic, photograph, 3d render',
+  cartoon: 'photorealistic, photograph, anime',
+  fantasy: 'photorealistic, photograph',
+};
+
+function styleSuffix(artStyle?: string | null): string {
+  if (!artStyle) return '';
+  return STYLE_PROMPT_SUFFIX[artStyle.toLowerCase().trim()] ?? '';
+}
+
+function styleAwareNegative(artStyle?: string | null): string {
+  // No artStyle → default to the realistic-leaning negative (mirrors the old
+  // hardcoded value, which assumed all photos should be realistic).
+  const key = artStyle ? artStyle.toLowerCase().trim() : 'realistic';
+  const extra = STYLE_NEGATIVE_SUFFIX[key] ?? STYLE_NEGATIVE_SUFFIX.realistic;
+  return `${BASE_NEGATIVE}, ${extra}`;
+}
+
+// Per-artStyle InstantID base-model selection. The `sdxl_weights` parameter
+// picks the SDXL checkpoint that InstantID runs on top of — and that base
+// model is what dominates the output aesthetic. A realism fine-tune
+// (RealVisXL) will produce realistic faces regardless of what the prompt
+// says, and an anime fine-tune (AnimagineXL) will produce anime faces. The
+// `steps` and `guidance` knobs come along because Lightning-distilled
+// checkpoints require very specific values (CFG ~1.5, 4-8 steps) while
+// non-distilled ones need full guidance (~5-7) and 20-30 steps.
+//
+// Lightning model + 8 steps (instead of 6) gives a small but real quality
+// bump for the realistic path. Anime/cartoon use AnimagineXL 3.0 + full
+// 25 steps because we don't have a Lightning anime variant available.
+interface InstantIdWeightsConfig {
+  weights: string;
+  steps: number;
+  guidance: number;
+}
+const INSTANTID_WEIGHTS_BY_STYLE: Record<string, InstantIdWeightsConfig> = {
+  realistic: { weights: 'RealVisXL_V4.0_Lightning', steps: 8, guidance: 1.5 },
+  anime: { weights: 'animagine-xl-30', steps: 25, guidance: 5 },
+  cartoon: { weights: 'animagine-xl-30', steps: 25, guidance: 5 },
+  fantasy: { weights: 'dreamshaper-xl', steps: 25, guidance: 5 },
+};
+
+function instantIdWeightsConfig(artStyle?: string | null): InstantIdWeightsConfig {
+  const key = artStyle ? artStyle.toLowerCase().trim() : 'realistic';
+  return INSTANTID_WEIGHTS_BY_STYLE[key] ?? INSTANTID_WEIGHTS_BY_STYLE.realistic!;
 }
 
 export interface ImageGenResult {
@@ -172,7 +257,9 @@ class ImageGenService {
     model: string,
     request: ImageGenRequest,
   ): Record<string, unknown> {
-    const prompt = request.scenePrompt.trim();
+    const scene = request.scenePrompt.trim();
+    const styleBlock = styleSuffix(request.artStyle);
+    const prompt = styleBlock ? `${scene}, ${styleBlock}` : scene;
     const ref = this.absoluteUrl(request.referenceImageUrl);
 
     // Flux Redux: image-conditioned generation, expects `redux_image`
@@ -206,31 +293,29 @@ class ImageGenService {
     // "in the rain", "lying down" etc.). Safety checker is off because the
     // platform itself is the adult-content gate.
     if (model.includes('instant-id')) {
+      // Per-artStyle base model + CFG + steps. The base SDXL checkpoint is
+      // the dominant factor for output aesthetic — a realism model will
+      // produce realistic faces regardless of any "anime style" text in the
+      // prompt. See INSTANTID_WEIGHTS_BY_STYLE above.
+      const wcfg = instantIdWeightsConfig(request.artStyle);
       return {
         image: ref,
         prompt,
-        // Beefy negative prompt drops most of the "AI slop" signatures —
-        // plastic skin, doll faces, cartoon/painting artefacts, anatomy bugs.
-        negative_prompt:
-          'plastic skin, doll-like, waxy skin, blurry, low quality, deformed, ' +
-          'watermark, text, signature, extra limbs, extra fingers, missing fingers, ' +
-          'bad anatomy, gross proportions, mutated, disfigured, oversaturated, ' +
-          'cgi, 3d render, cartoon, illustration, painting, drawing, sketch, anime, ' +
-          'low detail, soft focus, blurry background, jpeg artifacts, compression artifacts',
+        // Negative prompt is artStyle-aware. For `realistic` (default) we push
+        // hard against illustrated styles AND plasticky AI tells. For `anime`/
+        // `cartoon` we push against photorealism instead.
+        negative_prompt: styleAwareNegative(request.artStyle),
         num_outputs: 1,
-        // RealVisXL V4 Lightning — step-distilled realism model. Generates in
-        // 4-6 inference steps with output quality comparable to a full 40-step
-        // model. Cuts total per-photo time from ~3min (cold) / 50s (warm) to
-        // ~15-30s, which is the difference between "feels broken" and "feels live".
-        sdxl_weights: 'RealVisXL_V4.0_Lightning',
-        // Lightning models are CFG-distilled — they were trained to work at
-        // guidance ~1.5. Higher CFG (the usual 5-7) destroys their output by
-        // pushing it toward over-saturated, plasticky territory.
-        guidance_scale: 1.5,
-        num_inference_steps: 6,
-        // 0.7 softens the IP-Adapter so the face blends into the scene
-        // naturally instead of looking like a "pasted-on" portrait.
-        ip_adapter_scale: 0.7,
+        sdxl_weights: wcfg.weights,
+        guidance_scale: wcfg.guidance,
+        num_inference_steps: wcfg.steps,
+        // 0.85 locks the face/identity hard to the avatar — earlier 0.7 was
+        // too soft and let the text prompt outvote the reference on identity-
+        // defining attributes (gender, hair color, etc.) when artStyle keywords
+        // pushed in a different direction. With a shorter artStyle suffix
+        // (see STYLE_PROMPT_SUFFIX above) and this higher scale, the avatar
+        // dominates identity while the style still applies as a modifier.
+        ip_adapter_scale: 0.85,
         // Pose / canny / depth controlnets all OFF so prompt details (clothing,
         // pose, scene) aren't overridden by the avatar's reference geometry.
         enable_pose_controlnet: false,

@@ -75,6 +75,7 @@ export interface TTSResult {
 
 /** Maps voice style names to ElevenLabs voice IDs */
 const ELEVENLABS_VOICE_MAP: Record<string, string> = {
+  // Legacy named voices kept for backwards compat
   rachel: '21m00Tcm4TlvDq8ikWAM',
   domi: 'AZnzlk1XvdvUeBnXmlld',
   bella: 'EXAVITQu4vr4xnSDxMaL',
@@ -86,6 +87,14 @@ const ELEVENLABS_VOICE_MAP: Record<string, string> = {
   sam: 'yoZ06aMxZJJ28mfd3POQ',
   // Russian-native voice from user's ElevenLabs library
   'russian-native': '3JpKWP6cNSazGldUvmsF',
+  // Style aliases used by the character creation wizard. Mapped to the closest
+  // matching default ElevenLabs voice so the dropdown actually does something.
+  soft: 'EXAVITQu4vr4xnSDxMaL',       // Bella — gentle female
+  warm: '21m00Tcm4TlvDq8ikWAM',       // Rachel — warm female
+  deep: 'pNInz6obpgDQGcFmaJgB',       // Adam — deep male
+  playful: 'AZnzlk1XvdvUeBnXmlld',    // Domi — energetic female
+  calm: 'MF3mGyEYCl7XYWbV9V6O',       // Elli — calm female
+  energetic: 'TxGEqnHWrfWFTfGW9XjX',  // Josh — energetic male
 };
 
 /** Maps voice style names to OpenAI TTS voices */

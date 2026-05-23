@@ -38,4 +38,8 @@ router.use('/', reviewsRoutes);
 import adminRoutes from './admin.routes.js';
 router.use('/admin', adminRoutes);
 
+// Voice preview routes (wizard sample playback)
+import voiceRoutes from './voice.routes.js';
+router.use('/', voiceRoutes);
+
 export default router;

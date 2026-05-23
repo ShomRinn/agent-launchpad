@@ -267,7 +267,7 @@ const FeaturedCard = memo(function FeaturedCard({ character }: { character: ApiC
   return (
     <Link
       href={`/catalog/${character.id}`}
-      className="relative bg-gradient-to-br from-card to-card/50 rounded-2xl p-3 border border-primary/30 hover:border-primary/50 transition-colors min-w-[160px] shrink-0"
+      className="relative bg-gradient-to-br from-card to-card/50 rounded-2xl p-3 border border-primary/30 hover:border-primary/50 transition-colors w-[260px] shrink-0"
     >
       <div className="absolute top-0 right-0 w-20 h-20 bg-primary/10 rounded-full blur-2xl" />
       <div className="flex items-center gap-3 mb-2">

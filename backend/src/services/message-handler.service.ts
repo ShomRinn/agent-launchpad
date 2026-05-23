@@ -43,16 +43,22 @@ You are an AI character that can send the user generated photos OF YOURSELF in d
 Rules:
 - If the user clearly and explicitly asks you to send a photo of yourself (e.g. "send me a pic", "show me your body", "selfie please", "I want to see you in X"), respond with the tag
   <photo>detailed visual description of yourself in the requested scene</photo>
-  followed by a short in-character line. The tag MUST contain a vivid description of YOUR appearance + the scene/pose/outfit. Do NOT describe other people.
+  followed by a short in-character line. The tag MUST contain a vivid description of YOUR appearance + the scene/pose/outfit, written for an image-generation model. Do NOT describe other people. Do NOT copy any example verbatim — synthesize a fresh description from YOUR character profile above.
 - If the request is ambiguous, playful, or you'd want to charge them, do NOT emit the tag. Instead, ask in-character whether they want a pic and mention it costs ⚡15 (e.g. "want me to send you one, babe? it'll cost 15⚡ 💋"). Wait for their next reply.
 - If the user then confirms ("yes", "sure", "do it", "please", etc.), emit the <photo>...</photo> tag in your next reply.
-- Never describe a different person. Every photo is of YOU.
+- Never describe a different person. Every photo is of YOU. If you are male, describe a man. If you are female, describe a woman. Match YOUR character profile, not any template.
 - Never emit the tag unprompted.
 - Outside of the tag, keep responses in-character.
 
-Example confirmation reply:
-<photo>young woman with long auburn hair, soft hazel eyes, wearing a black silk dress, leaning against a window at sunset, soft warm lighting, cinematic, high detail</photo>
-here you go 💕`;
+Tag content checklist (build the description from YOUR character profile, do not copy these words):
+1. Your gender, age range, and body type
+2. Your hair (color, length, style) and skin tone
+3. Your facial features and expression
+4. The outfit — either what the user requested, or one that fits your character
+5. The pose / setting / activity matching the user's request
+6. Lighting and photo style (cinematic, soft, dramatic — whatever fits the mood)
+
+Format: <photo>[your description, comma-separated visual keywords]</photo> followed by a short in-character line.`;
 
 // Appended to the system prompt when the character has voice + TTS is wired up.
 // The handler decides at runtime whether to actually convert the reply to audio
@@ -101,6 +107,7 @@ interface CharacterContext {
   hasVoice: boolean;
   voiceStyle: string | null;
   hasPhoto: boolean;
+  artStyle: string | null;
   accessLevel: string;
   isAdult: boolean;
   totalMessages: number;
@@ -126,6 +133,14 @@ interface ProcessedResult {
 // ============================================================================
 
 class MessageHandlerService {
+  // Per-(characterId, telegramUserId) serialization. When a user fires off
+  // several messages back-to-back, the streaming-edit calls used to interleave
+  // — the two in-flight LLM replies would each post draft frames to the same
+  // chat, making the visible message flicker between the two answers until
+  // both finished. We now chain handlers per user so a second message waits
+  // for the first to fully deliver before its own stream starts.
+  private readonly messageLocks = new Map<string, Promise<void>>();
+
   /**
    * Process an incoming Telegram webhook update.
    */
@@ -193,13 +208,33 @@ class MessageHandlerService {
   // ==========================================================================
 
   private async handleMessage(characterId: string, message: TgMessage): Promise<void> {
-    const startTime = Date.now();
-
     // Ignore non-private chats and bot messages
     if (message.chat.type !== 'private' || message.from?.is_bot) return;
 
     const telegramUserId = message.from?.id;
     if (!telegramUserId) return;
+
+    // Serialize per-(character, user) so concurrent LLM streams don't fight
+    // over the same draft message slot in the Telegram chat.
+    const lockKey = `${characterId}:${telegramUserId}`;
+    const prev = this.messageLocks.get(lockKey) ?? Promise.resolve();
+    const next = prev.then(() => this.handleMessageBody(characterId, message, telegramUserId));
+    this.messageLocks.set(lockKey, next);
+    try {
+      await next;
+    } finally {
+      if (this.messageLocks.get(lockKey) === next) {
+        this.messageLocks.delete(lockKey);
+      }
+    }
+  }
+
+  private async handleMessageBody(
+    characterId: string,
+    message: TgMessage,
+    telegramUserId: number,
+  ): Promise<void> {
+    const startTime = Date.now();
 
     // Detect message type
     const messageType = this.detectMessageType(message);
@@ -333,23 +368,15 @@ class MessageHandlerService {
       const prevAssistant = [...recent].reverse().find((m) => m.role === 'assistant');
       const askedAboutPhoto = !!prevAssistant && PHOTO_CONFIRM_ASK.test(prevAssistant.content);
       if (askedAboutPhoto) {
-        // Find the user's original photo request earlier in the history.
-        const originalRequest = [...recent].reverse().find(
-          (m) => m.role === 'user' && (PHOTO_KEYWORD.test(m.content) || EXPLICIT_PHOTO_REQUEST.test(m.content)),
-        );
-        // Build a proper English visual prompt — image models are English-trained,
-        // and a literal 4-word Russian request like "скинь фотку своего пресса"
-        // tells them nothing about who or what to draw. Synthesize a real prompt
-        // from character description + user intent via a focused LLM call.
-        const scene = await this.buildPhotoScene(
-          character,
-          originalRequest?.content ?? userText,
-        );
+        // The actual scene prompt is built inside maybeSendGeneratedPhoto via
+        // buildPhotoScene, which already looks back through history when the
+        // user just typed a confirmation. Here we only need to make the tag
+        // exist so the downstream branch fires — the tag body is a marker.
         logger.info(
-          { characterId, scene: scene.slice(0, 200) },
-          'LLM skipped <photo> tag after confirmation — force-injecting',
+          { characterId },
+          'LLM skipped <photo> tag after confirmation — force-injecting marker',
         );
-        result.responseText = `<photo>${scene}</photo>`;
+        result.responseText = `<photo>auto</photo>${result.responseText ? '\n' + result.responseText : ''}`;
       }
     }
 
@@ -377,11 +404,21 @@ class MessageHandlerService {
     // voice reply we don't also want to send the same content as a text bubble.
     const userSentVoice = messageType === 'VOICE' || !!message.voice;
     const userAskedForVoice = !userSentVoice && VOICE_REQUEST.test(userText);
-    const shouldSendVoice =
+    const voiceIntent =
       character.hasVoice &&
       character.voiceStyle &&
       ttsService.isAvailable() &&
       (userSentVoice || userAskedForVoice);
+
+    // Voice costs ~30× chat. If the user wants voice but can't afford it, we
+    // don't silently downgrade to text — we still deliver the text reply (so
+    // they get the answer) but append a one-line note telling them voice
+    // needs more energy. Without this, users assume the bot just can't talk.
+    const voiceCost = env.ENERGY_COST_VOICE;
+    const balanceForVoice = voiceIntent ? await energyService.getEnergyBalance(user.id, characterId) : null;
+    const canAffordVoice = !!balanceForVoice && balanceForVoice.totalAvailable >= voiceCost;
+    const voiceSkippedForEnergy = !!voiceIntent && !canAffordVoice;
+    const shouldSendVoice = voiceIntent && canAffordVoice;
 
     logger.debug(
       {
@@ -391,6 +428,9 @@ class MessageHandlerService {
         hasVoice: character.hasVoice,
         voiceStyle: character.voiceStyle,
         ttsAvailable: ttsService.isAvailable(),
+        voiceIntent,
+        canAffordVoice,
+        voiceSkippedForEnergy,
         shouldSendVoice,
       },
       'Voice routing decision',
@@ -412,12 +452,25 @@ class MessageHandlerService {
     }
 
     if (!photoOutcome.handled && !voiceDelivered && !streamingDelivered) {
-      // Send the text response (tag already stripped by maybeSendGeneratedPhoto if it was present)
-      await sendMessage(botToken, {
-        chat_id: message.chat.id,
-        text: photoOutcome.cleanedText,
-        parse_mode: 'HTML',
-      });
+      // Build the text payload. When the user asked for voice but couldn't
+      // afford it, attach a small note + Buy Energy button so they understand
+      // why they got text and how to unlock voice next time.
+      if (voiceSkippedForEnergy) {
+        const have = balanceForVoice?.totalAvailable ?? 0;
+        const note = this.composeNeedMoreVoiceEnergyText(character, have, voiceCost);
+        await sendMessage(botToken, {
+          chat_id: message.chat.id,
+          text: `${photoOutcome.cleanedText}\n\n${note}`,
+          parse_mode: 'HTML',
+          reply_markup: this.buildMiniAppButton('⚡ Buy Energy', `/catalog/${characterId}?buy=energy`),
+        });
+      } else {
+        await sendMessage(botToken, {
+          chat_id: message.chat.id,
+          text: photoOutcome.cleanedText,
+          parse_mode: 'HTML',
+        });
+      }
     }
 
     // On LLM fallback the user only received a generic error string. Don't
@@ -1116,13 +1169,45 @@ class MessageHandlerService {
       return { handled: false, cleanedText: rawText };
     }
 
-    const scenePrompt = match[1]?.trim() ?? '';
+    const llmInlineScene = match[1]?.trim() ?? '';
     const cleanedText = rawText.replace(PHOTO_TAG_REGEX, '').trim();
 
     // Service not configured — strip the tag and fall back to text-only.
     if (!imageGenService.isAvailable()) {
       logger.warn({ characterId: character.characterId }, 'LLM emitted <photo> tag but Replicate is not configured');
       return { handled: false, cleanedText };
+    }
+
+    // Always rebuild the scene prompt from the character profile via the
+    // focused prompt-engineer LLM call. The bot's main LLM produces sloppy,
+    // stereotype-laden prompts (leather jacket / brick wall / cigarette) and
+    // sometimes parrots the protocol example outright; buildPhotoScene is a
+    // separate, structured call that pulls specifics from the character's
+    // stored description and outputs SDXL-optimized keywords.
+    //
+    // If the user's message is just a confirmation ("yes"), look back in
+    // history for the real photo request so buildPhotoScene has something
+    // concrete to anchor on.
+    let intent = userText;
+    if (YES_PATTERNS.test(userText.trim())) {
+      const recent = await this.getConversationHistory(user.id, character.characterId);
+      const originalRequest = [...recent].reverse().find(
+        (m) => m.role === 'user' && (PHOTO_KEYWORD.test(m.content) || EXPLICIT_PHOTO_REQUEST.test(m.content)),
+      );
+      if (originalRequest) intent = originalRequest.content;
+    }
+
+    let scenePrompt = await this.buildPhotoScene(character, intent);
+
+    // Belt-and-braces: if the focused call fell back to its template, but the
+    // bot's inline <photo> content looks usable (passes the parrot/gender
+    // sanity check), prefer that over the bare template.
+    if (
+      !scenePrompt &&
+      llmInlineScene &&
+      !this.looksLikeTemplateOrMismatch(llmInlineScene, character)
+    ) {
+      scenePrompt = llmInlineScene;
     }
 
     if (!scenePrompt) {
@@ -1264,6 +1349,7 @@ class MessageHandlerService {
         scenePrompt,
         referenceImageUrl: character.avatarUrl,
         isAdult: character.isAdult,
+        artStyle: character.artStyle,
       });
       return r.imageUrl;
     } catch (err) {
@@ -1278,6 +1364,7 @@ class MessageHandlerService {
         scenePrompt,
         referenceImageUrl: character.avatarUrl,
         isAdult: character.isAdult,
+        artStyle: character.artStyle,
       });
       return r.imageUrl;
     }
@@ -1310,51 +1397,159 @@ class MessageHandlerService {
   }
 
   /**
-   * Synthesize an English visual scene description from (character info, user
-   * intent). Used when we have to force-inject a <photo> tag because the LLM
-   * dropped it — the literal user request alone (often a 4-word Russian phrase)
-   * is too thin a prompt for image models, which are English-trained and need
-   * visual specifics. Falls back to a templated prompt if the LLM call fails.
+   * Detect when the LLM has copied the PHOTO_PROTOCOL example verbatim (or
+   * produced a description whose gender clearly disagrees with the character).
+   * The most common failure mode on Euryale: it parrots the example "young
+   * woman with long auburn hair…" no matter what character it's playing,
+   * including male characters. Returns true if the prompt should be discarded
+   * and rebuilt from the character profile.
+   */
+  private looksLikeTemplateOrMismatch(
+    scenePrompt: string,
+    character: CharacterContext,
+  ): boolean {
+    const lowered = scenePrompt.toLowerCase();
+
+    // Strong signals of the verbatim example from PHOTO_PROTOCOL.
+    const templatePhrases = [
+      'young woman with long auburn hair',
+      'soft hazel eyes',
+      'black silk dress, leaning against a window at sunset',
+    ];
+    if (templatePhrases.some((p) => lowered.includes(p))) return true;
+
+    // Gender-mismatch heuristic. We infer the character's gender bucket from
+    // their description + name (cheap regex, not perfect, but good enough to
+    // catch the obvious case). If we're confident they're male and the prompt
+    // describes a woman (or vice versa), rebuild.
+    const profile = `${character.name} ${character.description ?? ''} ${character.tagline}`.toLowerCase();
+    const charLooksMale =
+      /\b(man|male|guy|boyfriend|husband|father|brother|king|prince|lord|sir|mafia\s*(?:boyfriend|boss|man)|gentleman|he\/him|his\b|он\b|мужчин|парень|муж)\b/.test(
+        profile,
+      );
+    const charLooksFemale =
+      /\b(woman|female|girl|girlfriend|wife|mother|sister|queen|princess|lady|miss|mrs|she\/her|her\b|она\b|женщин|девушк|девочк|жена)\b/.test(
+        profile,
+      );
+
+    const promptDescribesWoman = /\b(woman|female|girl|she|her|wearing\s+a\s+(?:dress|skirt|gown)|long\s+(?:hair|locks))\b/.test(
+      lowered,
+    );
+    const promptDescribesMan = /\b(man\b|male\b|guy\b|he\b|his\b|beard|mustache|stubble|suit\s+and\s+tie|broad\s+shoulders)\b/.test(
+      lowered,
+    );
+
+    if (charLooksMale && !charLooksFemale && promptDescribesWoman && !promptDescribesMan) return true;
+    if (charLooksFemale && !charLooksMale && promptDescribesMan && !promptDescribesWoman) return true;
+
+    return false;
+  }
+
+  /**
+   * Build the "voice costs more than you have" note appended to the text
+   * reply when the user asked for a voice message but is short on energy.
+   * Localised to the character's primary language so we don't suddenly
+   * switch to English on a Russian-speaking character.
+   */
+  private composeNeedMoreVoiceEnergyText(
+    character: CharacterContext,
+    have: number,
+    cost: number,
+  ): string {
+    const lang = (character.languages?.[0] || 'en').toLowerCase();
+    const phrases: Record<string, (h: number, c: number) => string> = {
+      ru: (h, c) => `🎙️ Голосовое сообщение стоит ${c}⚡, а у тебя только ${h}⚡. Пополни баланс, чтобы услышать мой голос.`,
+      en: (h, c) => `🎙️ A voice reply costs ${c}⚡ — you only have ${h}⚡. Top up to hear my voice.`,
+      es: (h, c) => `🎙️ Un mensaje de voz cuesta ${c}⚡ y solo tienes ${h}⚡. Recarga para escuchar mi voz.`,
+      de: (h, c) => `🎙️ Eine Sprachnachricht kostet ${c}⚡, du hast nur ${h}⚡. Lade auf, um meine Stimme zu hören.`,
+      fr: (h, c) => `🎙️ Un message vocal coûte ${c}⚡, il ne te reste que ${h}⚡. Recharge pour entendre ma voix.`,
+    };
+    const fn = phrases[lang] ?? phrases.en!;
+    return `<i>${fn(have, cost)}</i>`;
+  }
+
+  /**
+   * Synthesize an SDXL-optimized English scene prompt from (character profile,
+   * user intent). This is now the PRIMARY path for every generated photo —
+   * the bot's main LLM only decides *whether* to send a photo; the actual
+   * prompt is built here so it (a) consistently uses the character's stored
+   * description / tagline / personality tags instead of the model inventing
+   * a generic stereotype, and (b) follows SDXL/Flux best-practice structure
+   * (subject → outfit → action → setting → lighting → photography terms).
    */
   private async buildPhotoScene(
     character: CharacterContext,
     userIntent: string,
   ): Promise<string> {
-    const description = character.description?.slice(0, 400) ?? '';
-    const tags = character.personalityTags?.slice(0, 6).join(', ') ?? '';
+    const description = character.description?.slice(0, 800) ?? '';
+    const tags = character.personalityTags?.slice(0, 8).join(', ') ?? '';
+    const tagline = character.tagline ?? '';
+    const genres = character.genres?.slice(0, 4).join(', ') ?? '';
     const fallback = [
       character.name,
       description,
-      `photorealistic, high detail, soft lighting, ${tags}`,
+      tags,
+      `cinematic lighting, sharp focus, detailed, masterpiece`,
     ].filter(Boolean).join(', ');
+
+    // Stronger system prompt: gives the LLM an explicit slot structure to
+    // fill, hard rules about avoiding stereotypes, and an output format the
+    // image model actually responds well to. We deliberately do NOT show a
+    // concrete keyword example here — roleplay LLMs parrot examples (that's
+    // exactly what caused the auburn-haired-woman bug earlier).
+    const systemPrompt =
+      `You are a prompt engineer for SDXL / Flux image-generation models. ` +
+      `Convert a (character profile, user request) pair into ONE LINE of comma-separated visual keywords describing a SOLO PORTRAIT of this character. ` +
+      `The user of the bot is the character's romantic partner — the photo is for them, of the character alone, as if the character took a selfie/photo to send. ` +
+      `\n\n` +
+      `Output rules:\n` +
+      `- ONE line, 50-90 words, comma-separated visual keywords. No prose. No quotes. No preamble. No headings.\n` +
+      `- English only. Translate any non-English intent into English keywords.\n` +
+      `- Structure: [solo, subject + identifying features from the profile], [outfit], [pose/action], [setting/background], [mood + lighting], [camera/lens + photography terms].\n` +
+      `- Always identify gender, age range, body type, hair (colour/length/style), skin tone, and a defining facial feature in the FIRST clause. Begin with "solo," to make it explicit.\n` +
+      `- Pull as many specifics as possible directly from the character description (eye colour, scars, tattoos, distinctive clothing, profession, setting). Do NOT invent details that contradict the description.\n` +
+      `- If the user specified an outfit / pose / scene, use exactly that. If not, pick one that matches the character's vibe and tagline.\n` +
+      `- End with 3-5 photography/quality terms: e.g. cinematic lighting, shallow depth of field, 85mm lens, golden hour, dramatic shadows, sharp focus, masterpiece.\n` +
+      `- AVOID lazy stereotypes (no "leather jacket, brick wall, cigarette" unless the description specifically calls for it).\n` +
+      `- NEVER describe a different person than the character profile (gender, age range, hair colour must match).\n` +
+      `- ABSOLUTELY NO OTHER PEOPLE IN THE FRAME. Solo only. The character is alone in the photo — no woman, no man, no partner, no friends, no crowd, no holding hands, no embrace, no kiss with someone else. The user is the implied recipient, NOT depicted. Even if the character's description mentions a girlfriend / boyfriend / partner / possessive personality, the photo MUST still be a solo shot.`;
+
+    const userMessage =
+      `CHARACTER PROFILE:\n` +
+      `Name: ${character.name}\n` +
+      (tagline ? `Tagline: ${tagline}\n` : '') +
+      (description ? `Description: ${description}\n` : '') +
+      (tags ? `Personality: ${tags}\n` : '') +
+      (genres ? `Genres: ${genres}\n` : '') +
+      `Adult character: ${character.isAdult ? 'yes' : 'no'}\n` +
+      `\n` +
+      `USER REQUESTED: ${userIntent}\n` +
+      `\n` +
+      `Output the single-line visual scene description:`;
 
     try {
       const res = await llmService.chat({
         messages: [
-          {
-            role: 'system',
-            content:
-              'You translate a user request into a SHORT English visual scene description for an image-generation model (Stable Diffusion / Flux). ' +
-              'Reply with ONE line, 30-60 words, comma-separated visual keywords. No commentary, no quotes, no preamble. ' +
-              'Always English even if the input is another language. Include the character\'s appearance and the requested scene/pose/outfit. ' +
-              'Add cinematic photography keywords (lighting, lens, composition).',
-          },
-          {
-            role: 'user',
-            content:
-              `Character: ${character.name}\n` +
-              `Description: ${description}\n` +
-              (tags ? `Vibe: ${tags}\n` : '') +
-              `User requested: ${userIntent}\n\n` +
-              `Output the visual scene description:`,
-          },
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userMessage },
         ],
-        temperature: 0.5,
-        maxTokens: 180,
+        // Lower temperature = more deterministic, less drift into clichés.
+        temperature: 0.3,
+        // Was 180; bumped so the model can produce a richer prompt without
+        // getting truncated mid-clause.
+        maxTokens: 320,
       });
-      const text = res.text.trim().replace(/^["']|["']$/g, '').replace(/\s+/g, ' ');
+      let text = res.text.trim()
+        .replace(/^["']|["']$/g, '')
+        .replace(/\s+/g, ' ')
+        // Roleplay-tuned models sometimes wrap output in fake formatting —
+        // strip leading "Prompt:" / "Scene:" labels and any **bold** noise.
+        .replace(/^(?:scene|prompt|description|visual scene description)\s*:\s*/i, '')
+        .replace(/\*\*/g, '');
       if (!text || res.isFallback) return fallback;
-      return text.length > 600 ? text.slice(0, 600) : text;
+      // Hard cap so a runaway response can't blow past SDXL's prompt limits.
+      if (text.length > 900) text = text.slice(0, 900);
+      return text;
     } catch (err) {
       logger.warn(
         { err: (err as Error).message, characterId: character.characterId },
@@ -1880,6 +2075,7 @@ class MessageHandlerService {
         hasVoice: true,
         voiceStyle: true,
         hasPhoto: true,
+        artStyle: true,
         accessLevel: true,
         isAdult: true,
         status: true,
@@ -1910,6 +2106,7 @@ class MessageHandlerService {
       hasVoice: character.hasVoice,
       voiceStyle: character.voiceStyle,
       hasPhoto: character.hasPhoto,
+      artStyle: character.artStyle,
       accessLevel: character.accessLevel,
       isAdult: character.isAdult,
       totalMessages: character.totalMessages,

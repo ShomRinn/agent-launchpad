@@ -1,6 +1,7 @@
 "use client"
 
-import { useState, useCallback, useRef, useEffect } from "react"
+import { useState, useCallback, useRef, useEffect, type Dispatch, type SetStateAction } from "react"
+import { mutate as globalMutate } from "swr"
 import { useRouter, useSearchParams } from "next/navigation"
 import Link from "next/link"
 import { useForm, Controller } from "react-hook-form"
@@ -269,7 +270,7 @@ function Step1Basics({
   setDraftId,
 }: {
   data: WizardData
-  setData: (data: WizardData) => void
+  setData: Dispatch<SetStateAction<WizardData>>
   onNext: () => void
   draftId: string | null
   setDraftId: (id: string) => void
@@ -421,9 +422,11 @@ function Step1Basics({
     }
 
     try {
-      // Sync form data to wizard state
-      setData({
-        ...data,
+      // Sync form data to wizard state. Use the functional updater so the
+      // later setData call (after bot-token registration) sees this write
+      // instead of clobbering it with the stale closure-captured `data`.
+      setData((prev) => ({
+        ...prev,
         botToken: formData.botToken || "",
         name: formData.name,
         tagline: formData.tagline,
@@ -432,7 +435,7 @@ function Step1Basics({
         is18Plus: formData.isAdult,
         selectedGradient: formData.gradientIndex,
         avatarPreview: avatarPreview || undefined,
-      })
+      }))
 
       let charId = draftId
 
@@ -468,7 +471,7 @@ function Step1Basics({
       if (formData.botToken && charId) {
         try {
           await registerBotToken(charId, formData.botToken)
-          setData({ ...data, hasBotToken: true, botToken: formData.botToken || "" })
+          setData((prev) => ({ ...prev, hasBotToken: true, botToken: formData.botToken || "" }))
         } catch (err) {
           setSubmitError(err instanceof Error ? err.message : "Failed to register bot token. Check the token and try again.")
           return
@@ -852,7 +855,7 @@ function Step2Personality({
   draftId,
 }: {
   data: WizardData
-  setData: (data: WizardData) => void
+  setData: Dispatch<SetStateAction<WizardData>>
   onNext: () => void
   onBack: () => void
   draftId: string | null
@@ -1220,7 +1223,7 @@ function Step3Capabilities({
   draftId,
 }: {
   data: WizardData
-  setData: (data: WizardData) => void
+  setData: Dispatch<SetStateAction<WizardData>>
   onNext: () => void
   onBack: () => void
   draftId: string | null
@@ -1242,11 +1245,38 @@ function Step3Capabilities({
 
   const { t } = useTranslation()
   const [playingVoice, setPlayingVoice] = useState<string | null>(null)
+  const voicePreviewRef = useRef<HTMLAudioElement | null>(null)
   const [submitError, setSubmitError] = useState<string | null>(null)
 
   const watchedHasVoice = watch("hasVoice")
   const watchedVoiceStyle = watch("voiceStyle")
   const watchedHasPhoto = watch("hasPhoto")
+
+  // Play a short sample of the selected voice via the backend preview route.
+  // Stops any previous sample first so toggling between voices doesn't overlap.
+  const togglePlayVoice = useCallback((voiceId: string) => {
+    const prev = voicePreviewRef.current
+    if (prev) {
+      prev.pause()
+      prev.src = ""
+      voicePreviewRef.current = null
+    }
+    if (playingVoice === voiceId) {
+      setPlayingVoice(null)
+      return
+    }
+    const audio = new Audio(`/api/v1/voice-preview/${encodeURIComponent(voiceId)}`)
+    audio.onended = () => setPlayingVoice(null)
+    audio.onerror = () => setPlayingVoice(null)
+    voicePreviewRef.current = audio
+    setPlayingVoice(voiceId)
+    void audio.play().catch(() => setPlayingVoice(null))
+  }, [playingVoice])
+
+  useEffect(() => () => {
+    // Stop playback if the component unmounts mid-preview.
+    voicePreviewRef.current?.pause()
+  }, [])
   const watchedArtStyle = watch("artStyle")
 
   // Auto-save debounced
@@ -1341,7 +1371,7 @@ function Step3Capabilities({
                   {t('create.voiceMessages')}
                   <span className="text-[10px] bg-primary/20 text-primary px-1.5 py-0.5 rounded">PLUS</span>
                 </div>
-                <div className="text-xs text-muted-foreground">AI-generated voice replies — ~3 energy per message</div>
+                <div className="text-xs text-muted-foreground">AI-generated voice replies — ~30 energy per message</div>
               </div>
             </div>
             <button
@@ -1377,7 +1407,7 @@ function Step3Capabilities({
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation()
-                        setPlayingVoice(playingVoice === voice.id ? null : voice.id)
+                        togglePlayVoice(voice.id)
                       }}
                       className="w-6 h-6 mx-auto rounded-full bg-secondary/20 flex items-center justify-center mb-1"
                     >
@@ -1407,7 +1437,7 @@ function Step3Capabilities({
                   {t('create.photoGeneration')}
                   <span className="text-[10px] bg-primary/20 text-primary px-1.5 py-0.5 rounded">PLUS</span>
                 </div>
-                <div className="text-xs text-muted-foreground">AI-generated images in chat — ~5 energy per image</div>
+                <div className="text-xs text-muted-foreground">AI-generated images in chat — ~15 energy per image</div>
               </div>
             </div>
             <button
@@ -1510,13 +1540,13 @@ function Step3Capabilities({
             {watchedHasVoice && (
               <div className="flex items-center justify-between text-xs">
                 <span className="text-muted-foreground">Voice reply</span>
-                <span className="font-medium">~3 energy</span>
+                <span className="font-medium">~30 energy</span>
               </div>
             )}
             {watchedHasPhoto && (
               <div className="flex items-center justify-between text-xs">
                 <span className="text-muted-foreground">Photo generation</span>
-                <span className="font-medium">~5 energy</span>
+                <span className="font-medium">~15 energy</span>
               </div>
             )}
           </div>
@@ -1606,7 +1636,7 @@ function Step4Rules({
   draftId,
 }: {
   data: WizardData
-  setData: (data: WizardData) => void
+  setData: Dispatch<SetStateAction<WizardData>>
   onNext: () => void
   onBack: () => void
   draftId: string | null
@@ -1833,22 +1863,6 @@ function Step4Rules({
           </div>
         </div>
 
-        {/* Revenue Info */}
-        <div className="bg-card rounded-xl p-4 border border-border">
-          <div className="text-sm font-medium mb-2">Revenue Share</div>
-          <p className="text-xs text-muted-foreground mb-3">
-            After AI inference and infrastructure costs, you receive 50% of the remaining revenue from your character&apos;s interactions. Withdraw via TON/Stars.
-          </p>
-          <div className="flex h-3 rounded-full overflow-hidden">
-            <div className="bg-primary flex-[5]" />
-            <div className="bg-muted flex-[5]" />
-          </div>
-          <div className="flex justify-between mt-1 text-[10px]">
-            <span className="text-primary font-medium">Creator 50%</span>
-            <span className="text-muted-foreground">Platform + AI costs 50%</span>
-          </div>
-        </div>
-
         {/* Settings Summary */}
         <div>
           <h3 className="text-sm font-semibold mb-2">Character Summary</h3>
@@ -2017,6 +2031,19 @@ function Step5Launch({
 
     try {
       const result = await onPublish()
+      // Bust the SWR caches that touched this character's pre-publish state.
+      // Without this, returning to My Characters / Catalog still shows the
+      // stale "Draft" row until SWR happens to revalidate on its own schedule.
+      globalMutate(
+        (key) =>
+          typeof key === "string" &&
+          (key.startsWith("/characters/my") ||
+            key.startsWith("/characters/trending") ||
+            key.startsWith("/characters?") ||
+            key === "/characters"),
+        undefined,
+        { revalidate: true },
+      )
       onPublished(result?.botUsername ?? null)
     } catch (err) {
       setPublishError(err instanceof Error ? err.message : "Failed to publish. Please try again.")
@@ -2337,7 +2364,14 @@ export default function CreateCharacterPage() {
 
   const handleBack = () => {
     if (step === 1) {
-      router.back()
+      // router.back() silently no-ops when there's no entry to return to
+      // (e.g. the wizard was opened directly via a deep link). Fall back to
+      // the My Characters page so the user is never trapped in the wizard.
+      if (typeof window !== "undefined" && window.history.length > 1) {
+        router.back()
+      } else {
+        router.push("/my-characters")
+      }
     } else {
       setStep(step - 1)
     }

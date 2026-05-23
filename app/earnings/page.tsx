@@ -144,7 +144,6 @@ const CharacterEarningsTable = memo(function CharacterEarningsTable({
     <div className="bg-card rounded-2xl border border-border overflow-hidden">
       <div className="p-3 border-b border-border flex items-center justify-between">
         <h3 className="font-semibold text-sm">{t('earnings.perCharacter')}</h3>
-        <span className="text-[10px] text-muted-foreground">{t('earnings.revenueShare')}</span>
       </div>
 
       <div className="divide-y divide-border">
@@ -186,8 +185,8 @@ const CharacterEarningsTable = memo(function CharacterEarningsTable({
                   <Users className="w-3 h-3" />
                   {e.uniqueUsers} {t('earnings.users')}
                 </span>
-                <span>{t('earnings.gross')} {e.grossRevenue}</span>
-                <span>{t('earnings.costs')} {e.aiCosts + e.infraCosts}</span>
+                <span>{t('earnings.gross')} {e.grossRevenue.toFixed(2)}</span>
+                <span>{t('earnings.costs')} {(e.aiCosts + e.infraCosts).toFixed(2)}</span>
               </div>
             </div>
           )

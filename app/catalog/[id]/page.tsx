@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, use, memo, useCallback, useEffect } from "react"
+import { useState, use, memo, useCallback, useEffect, useRef } from "react"
 import Link from "next/link"
 import { useSearchParams } from "next/navigation"
 import {
@@ -224,6 +224,33 @@ export default function CharacterDetailPage({ params }: { params: Promise<{ id: 
   const searchParams = useSearchParams()
   const [showAllReviews, setShowAllReviews] = useState(false)
   const [showEnergyPacks, setShowEnergyPacks] = useState(false)
+  const [isPlayingWelcome, setIsPlayingWelcome] = useState(false)
+  const welcomeAudioRef = useRef<HTMLAudioElement | null>(null)
+
+  const toggleWelcomeVoice = useCallback(() => {
+    const charId = character?.id
+    if (!charId) return
+    const existing = welcomeAudioRef.current
+    if (existing) {
+      existing.pause()
+      existing.src = ""
+      welcomeAudioRef.current = null
+    }
+    if (isPlayingWelcome) {
+      setIsPlayingWelcome(false)
+      return
+    }
+    const audio = new Audio(`/api/v1/characters/${encodeURIComponent(charId)}/welcome-voice`)
+    audio.onended = () => setIsPlayingWelcome(false)
+    audio.onerror = () => setIsPlayingWelcome(false)
+    welcomeAudioRef.current = audio
+    setIsPlayingWelcome(true)
+    void audio.play().catch(() => setIsPlayingWelcome(false))
+  }, [character?.id, isPlayingWelcome])
+
+  useEffect(() => () => {
+    welcomeAudioRef.current?.pause()
+  }, [])
 
   useEffect(() => {
     if (searchParams?.get("buy") === "energy") {
@@ -504,8 +531,12 @@ export default function CharacterDetailPage({ params }: { params: Promise<{ id: 
                   </div>
                   <div className="max-w-[80%] bg-muted rounded-2xl rounded-tl-sm px-3 py-2">
                     <div className="flex items-center gap-2">
-                      <button className="w-6 h-6 rounded-full bg-secondary/20 flex items-center justify-center">
-                        <Play className="w-3 h-3 text-secondary ml-0.5" />
+                      <button
+                        type="button"
+                        onClick={toggleWelcomeVoice}
+                        className="w-6 h-6 rounded-full bg-secondary/20 flex items-center justify-center"
+                      >
+                        <Play className={`w-3 h-3 text-secondary ${isPlayingWelcome ? "" : "ml-0.5"}`} />
                       </button>
                       <div className="flex-1 h-4 flex items-center gap-0.5">
                         {[8, 12, 6, 14, 5, 15, 7, 10, 13, 9, 11, 4, 8, 14, 6, 12, 5, 10, 7, 13].map((h, j) => (
