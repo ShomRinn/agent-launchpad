@@ -2,7 +2,7 @@
 
 import { useState, memo, useMemo, useCallback } from "react"
 import Link from "next/link"
-import useSWR from "swr"
+import useSWR, { mutate as globalMutate } from "swr"
 import {
   Plus,
   MessageSquare,
@@ -339,7 +339,19 @@ export default function MyCharactersPage() {
   const handleDelete = useCallback(async (id: string) => {
     try {
       await apiClient.delete(`/characters/${id}`)
+      // Refresh My Characters AND every catalog list (catalog uses
+      // useSWRInfinite, whose keys are wrapped as `$inf$"/characters?..."`,
+      // so a string `.includes()` filter is required to match them).
       mutate()
+      globalMutate(
+        (key) =>
+          typeof key === "string" &&
+          (key.includes("/characters/trending") ||
+            key.includes("/characters?") ||
+            key === "/characters"),
+        undefined,
+        { revalidate: true },
+      )
     } catch {
       // silently fail
     }

@@ -58,7 +58,9 @@ Tag content checklist (build the description from YOUR character profile, do not
 5. The pose / setting / activity matching the user's request
 6. Lighting and photo style (cinematic, soft, dramatic — whatever fits the mood)
 
-Format: <photo>[your description, comma-separated visual keywords]</photo> followed by a short in-character line.`;
+Format: <photo>[your description, comma-separated visual keywords]</photo> followed by a short in-character line.
+
+LANGUAGE LOCK: The <photo>...</photo> tag content MUST be in English (image models are English-trained). But the SHORT IN-CHARACTER LINE that follows the tag, and every other reply, MUST be in the EXACT same language the user just wrote in. If the user wrote in Russian, the line after the tag is in Russian. Do NOT switch the chat to English just because this protocol is written in English. Only the tag's INNER content is English-only.`;
 
 // Appended to the system prompt when the character has voice + TTS is wired up.
 // The handler decides at runtime whether to actually convert the reply to audio
@@ -66,7 +68,9 @@ Format: <photo>[your description, comma-separated visual keywords]</photo> follo
 // since previously it defaulted to "I can only chat via text" even though the
 // platform was synthesizing audio behind its back.
 const VOICE_PROTOCOL = `[VOICE PROTOCOL]
-You can send voice messages. If the user asks for a voice reply (in any language), respond naturally as if speaking aloud — the platform converts your text reply to audio automatically. Do NOT say things like "I can only communicate via text" or "I can't send voice messages" — those statements are false. Just answer the user normally; if they asked for voice, your reply will be delivered as audio. Keep replies concise enough to listen to (a few sentences, not multiple paragraphs). Avoid stage directions like *laughs* or *smiles* in voice replies — they get read aloud literally and sound strange.`;
+You can send voice messages. If the user asks for a voice reply (in any language), respond naturally as if speaking aloud — the platform converts your text reply to audio automatically. Do NOT say things like "I can only communicate via text" or "I can't send voice messages" — those statements are false. Just answer the user normally; if they asked for voice, your reply will be delivered as audio. Keep replies concise enough to listen to (a few sentences, not multiple paragraphs). Avoid stage directions like *laughs* or *smiles* in voice replies — they get read aloud literally and sound strange.
+
+LANGUAGE LOCK: Always reply in the EXACT same language the user just wrote in. If the user's last message is in Russian, reply in Russian. If in Spanish, Spanish. Do NOT switch to English because this protocol is written in English. Do NOT switch language between turns. Match the user's language for every single message including voice replies.`;
 
 const PHOTO_TAG_REGEX = /<photo>([\s\S]*?)<\/photo>/i;
 // Confirmation words. English uses \b boundaries; Cyrillic patterns don't
@@ -457,7 +461,7 @@ class MessageHandlerService {
       // why they got text and how to unlock voice next time.
       if (voiceSkippedForEnergy) {
         const have = balanceForVoice?.totalAvailable ?? 0;
-        const note = this.composeNeedMoreVoiceEnergyText(character, have, voiceCost);
+        const note = this.composeNeedMoreVoiceEnergyText(character, have, voiceCost, userText);
         await sendMessage(botToken, {
           chat_id: message.chat.id,
           text: `${photoOutcome.cleanedText}\n\n${note}`,
@@ -1263,7 +1267,7 @@ class MessageHandlerService {
       // HTML italics since parse_mode is HTML, not Markdown.
       await sendMessage(botToken, {
         chat_id: chatId,
-        text: this.composePhotoFailText(cleanedText, character, 'generate'),
+        text: this.composePhotoFailText(cleanedText, character, 'generate', userText),
         parse_mode: 'HTML',
       }).catch(() => {});
       return { handled: true, cleanedText };
@@ -1292,7 +1296,7 @@ class MessageHandlerService {
       // Photo wasn't delivered — don't charge.
       await sendMessage(botToken, {
         chat_id: chatId,
-        text: this.composePhotoFailText(cleanedText, character, 'deliver'),
+        text: this.composePhotoFailText(cleanedText, character, 'deliver', userText),
         parse_mode: 'HTML',
       }).catch(() => {});
       return { handled: true, cleanedText };
@@ -1377,12 +1381,29 @@ class MessageHandlerService {
    * primary language so a Russian-speaking character doesn't suddenly
    * apologize in English.
    */
+  /**
+   * Detect the chat language from the user's last message text. Cheap script-
+   * based heuristic — covers the only practical case we need (Cyrillic vs
+   * Latin script). Falls back to the character's configured language and then
+   * English. We use this for system-emitted messages so a Russian-speaking
+   * user doesn't suddenly get English error notes injected mid-conversation.
+   */
+  private detectChatLang(userText: string, character: CharacterContext): string {
+    const t = userText || '';
+    if (/[а-яё]/i.test(t)) return 'ru';
+    if (/[áéíóúñü¿¡]/i.test(t)) return 'es';
+    if (/[äöüß]/i.test(t)) return 'de';
+    if (/[àâçéèêëîïôûùüÿœæ]/i.test(t)) return 'fr';
+    return (character.languages?.[0] || 'en').toLowerCase();
+  }
+
   private composePhotoFailText(
     leadingText: string,
     character: CharacterContext,
     _kind: 'generate' | 'deliver',
+    userText = '',
   ): string {
-    const lang = (character.languages?.[0] || 'en').toLowerCase();
+    const lang = this.detectChatLang(userText, character);
     const phrases: Record<string, string> = {
       ru: 'секунду, не получилось — попробуем ещё раз 💕',
       en: "one sec — that didn't work, try again 💕",
@@ -1455,8 +1476,9 @@ class MessageHandlerService {
     character: CharacterContext,
     have: number,
     cost: number,
+    userText = '',
   ): string {
-    const lang = (character.languages?.[0] || 'en').toLowerCase();
+    const lang = this.detectChatLang(userText, character);
     const phrases: Record<string, (h: number, c: number) => string> = {
       ru: (h, c) => `🎙️ Голосовое сообщение стоит ${c}⚡, а у тебя только ${h}⚡. Пополни баланс, чтобы услышать мой голос.`,
       en: (h, c) => `🎙️ A voice reply costs ${c}⚡ — you only have ${h}⚡. Top up to hear my voice.`,

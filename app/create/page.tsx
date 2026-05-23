@@ -2031,15 +2031,16 @@ function Step5Launch({
 
     try {
       const result = await onPublish()
-      // Bust the SWR caches that touched this character's pre-publish state.
-      // Without this, returning to My Characters / Catalog still shows the
-      // stale "Draft" row until SWR happens to revalidate on its own schedule.
+      // Bust every SWR cache that touched the pre-publish character list. We
+      // use `.includes()` rather than `.startsWith()` because useSWRInfinite
+      // (used by the catalog) wraps its keys as `$inf$"/characters?..."` —
+      // a startsWith filter never matches and the catalog stays stale.
       globalMutate(
         (key) =>
           typeof key === "string" &&
-          (key.startsWith("/characters/my") ||
-            key.startsWith("/characters/trending") ||
-            key.startsWith("/characters?") ||
+          (key.includes("/characters/my") ||
+            key.includes("/characters/trending") ||
+            key.includes("/characters?") ||
             key === "/characters"),
         undefined,
         { revalidate: true },
