@@ -1578,8 +1578,8 @@ class MessageHandlerService {
         temperature: safeTemperature,
       })) {
         if (chunk.text) accumulated += chunk.text;
-        if (chunk.inputTokens != null) inputTokens = chunk.inputTokens;
-        if (chunk.outputTokens != null) outputTokens = chunk.outputTokens;
+        if (typeof chunk.inputTokens === 'number') inputTokens = chunk.inputTokens;
+        if (typeof chunk.outputTokens === 'number') outputTokens = chunk.outputTokens;
         if (chunk.model) model = chunk.model;
 
         const now = Date.now();

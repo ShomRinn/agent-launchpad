@@ -113,7 +113,7 @@ class RevenueService {
 
     // Stars (denominated at the platform-received rate so the number we store
     // is what a creator would actually receive from Fragment payout).
-    const toStars = (usd: number) => usd / env.PLATFORM_STARS_USD_RATE;
+    const toStars = (usd: number): number => usd / env.PLATFORM_STARS_USD_RATE;
 
     const grossStars = toStars(grossUsd);
     const aiStars = toStars(input.apiCostUsd);
