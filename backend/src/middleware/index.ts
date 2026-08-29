@@ -1,3 +1,4 @@
+export * from './asyncHandler.js';
 export * from './errorHandler.js';
 export * from './validate.js';
 export * from './rateLimit.js';

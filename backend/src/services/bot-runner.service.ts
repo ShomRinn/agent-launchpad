@@ -1,4 +1,3 @@
-import crypto from 'crypto';
 import { prisma } from '../utils/db.js';
 import { decrypt } from '../utils/encryption.js';
 import {
@@ -13,6 +12,7 @@ import { env } from '../config/index.js';
 import { createChildLogger } from '../utils/logger.js';
 import { sendMessage } from '../utils/telegram-bot.js';
 import type { BotStatus } from '@prisma/client';
+import { characterWebhookSecret } from '../utils/webhook-secret.js';
 
 const logger = createChildLogger('bot-runner');
 
@@ -637,11 +637,7 @@ class BotRunnerService {
   }
 
   private generateWebhookSecret(characterId: string): string {
-    return crypto
-      .createHmac('sha256', env.JWT_SECRET)
-      .update(`webhook:${characterId}`)
-      .digest('hex')
-      .slice(0, 64);
+    return characterWebhookSecret(characterId);
   }
 
   private getNodeId(): string {

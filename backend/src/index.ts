@@ -101,9 +101,13 @@ async function startServer(): Promise<void> {
       process.exit(1);
     });
 
+    // Deliberately log-and-continue rather than exit. One process serves the
+    // API plus every character bot's webhook, so turning a single stray
+    // rejection into a restart takes the whole fleet offline — which is exactly
+    // how a malformed webhook header became a remote kill switch. A rejection
+    // here is a bug to fix, not a reason to drop everyone else's traffic.
     process.on('unhandledRejection', (reason, promise) => {
-      logger.fatal({ reason, promise }, 'Unhandled rejection');
-      process.exit(1);
+      logger.error({ reason, promise }, 'Unhandled rejection — request dropped, process kept alive');
     });
   } catch (error) {
     logger.fatal({ error }, 'Failed to start server');

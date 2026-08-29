@@ -8,6 +8,7 @@ import { botRunner } from '../../services/bot-runner.service.js';
 import { messageHandler } from '../../services/message-handler.service.js';
 import { createChildLogger } from '../../utils/logger.js';
 import type { TgUpdate } from '../../utils/telegram-bot.js';
+import { asyncHandler } from '../../middleware/asyncHandler.js';
 
 const logger = createChildLogger('bots-routes');
 const router: IRouter = Router();
@@ -57,7 +58,7 @@ function handleBotServiceError(res: Response, error: unknown): void {
  */
 router.post(
   '/bots/webhook/:characterId',
-  async (req: Request, res: Response) => {
+  asyncHandler(async (req: Request, res: Response) => {
     const characterId = req.params.characterId as string;
 
     // Verify webhook secret
@@ -76,7 +77,7 @@ router.post(
     messageHandler.handleUpdate(characterId, update).catch((err) =>
       logger.error({ err, characterId, updateId: update.update_id }, 'Webhook handler error'),
     );
-  },
+  }),
 );
 
 // ============================================================================

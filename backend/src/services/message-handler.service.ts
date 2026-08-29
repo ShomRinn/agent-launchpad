@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { prisma } from '../utils/db.js';
 import { decrypt } from '../utils/encryption.js';
+import { characterWebhookSecret, verifySecretToken } from '../utils/webhook-secret.js';
 import {
   sendMessage,
   sendMessageDraft,
@@ -193,18 +194,7 @@ class MessageHandlerService {
    * Verify the webhook secret from Telegram.
    */
   verifyWebhookSecret(characterId: string, secretToken: string | undefined): boolean {
-    if (!secretToken) return false;
-
-    const expected = crypto
-      .createHmac('sha256', env.JWT_SECRET)
-      .update(`webhook:${characterId}`)
-      .digest('hex')
-      .slice(0, 64);
-
-    return crypto.timingSafeEqual(
-      Buffer.from(secretToken),
-      Buffer.from(expected),
-    );
+    return verifySecretToken(secretToken, characterWebhookSecret(characterId));
   }
 
   // ==========================================================================

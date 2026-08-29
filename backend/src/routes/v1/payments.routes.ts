@@ -9,7 +9,8 @@ import { userService } from '../../services/user.service.js';
 import { createChildLogger } from '../../utils/logger.js';
 import type { TgPreCheckoutQuery, TgSuccessfulPayment } from '../../utils/telegram-bot.js';
 import { env } from '../../config/index.js';
-import crypto from 'crypto';
+import { mainBotWebhookSecret, verifySecretToken } from '../../utils/webhook-secret.js';
+import { asyncHandler } from '../../middleware/asyncHandler.js';
 
 const logger = createChildLogger('payments-routes');
 const router: IRouter = Router();
@@ -58,46 +59,49 @@ function handlePaymentError(res: Response, error: unknown): void {
  * successful_payment updates. Not authenticated via JWT; verified via
  * Telegram webhook secret header.
  */
-router.post('/webhook', async (req: Request, res: Response) => {
-  // Verify webhook secret (if configured)
-  const secretHeader = req.headers['x-telegram-bot-api-secret-token'] as string | undefined;
-  if (env.NODE_ENV === 'production' && !verifyMainBotWebhookSecret(secretHeader)) {
-    res.status(401).json({ error: 'Unauthorized' });
-    return;
-  }
-
-  // Respond immediately — Telegram expects 200 fast
-  res.status(200).json({ ok: true });
-
-  const update = req.body;
-
-  try {
-    // pre_checkout_query — MUST answer within 10 seconds
-    if (update.pre_checkout_query) {
-      const query = update.pre_checkout_query as TgPreCheckoutQuery;
-      await paymentService.handlePreCheckoutQuery(query);
+router.post(
+  '/webhook',
+  asyncHandler(async (req: Request, res: Response) => {
+    // Verify webhook secret (if configured)
+    const secretHeader = req.headers['x-telegram-bot-api-secret-token'] as string | undefined;
+    if (env.NODE_ENV === 'production' && !verifyMainBotWebhookSecret(secretHeader)) {
+      res.status(401).json({ error: 'Unauthorized' });
       return;
     }
 
-    // successful_payment comes inside a message object
-    if (update.message?.successful_payment) {
-      const payment = update.message.successful_payment as TgSuccessfulPayment;
-      const telegramUserId = update.message.from?.id as number;
-      await paymentService.handleSuccessfulPayment(telegramUserId, payment);
-      return;
-    }
+    // Respond immediately — Telegram expects 200 fast
+    res.status(200).json({ ok: true });
 
-    // refunded_payment comes inside a message object
-    if (update.message?.refunded_payment) {
-      const refund = update.message.refunded_payment;
-      const telegramUserId = update.message.from?.id as number;
-      await paymentService.handleRefundedPayment(telegramUserId, refund);
-      return;
+    const update = req.body;
+
+    try {
+      // pre_checkout_query — MUST answer within 10 seconds
+      if (update.pre_checkout_query) {
+        const query = update.pre_checkout_query as TgPreCheckoutQuery;
+        await paymentService.handlePreCheckoutQuery(query);
+        return;
+      }
+
+      // successful_payment comes inside a message object
+      if (update.message?.successful_payment) {
+        const payment = update.message.successful_payment as TgSuccessfulPayment;
+        const telegramUserId = update.message.from?.id as number;
+        await paymentService.handleSuccessfulPayment(telegramUserId, payment);
+        return;
+      }
+
+      // refunded_payment comes inside a message object
+      if (update.message?.refunded_payment) {
+        const refund = update.message.refunded_payment;
+        const telegramUserId = update.message.from?.id as number;
+        await paymentService.handleRefundedPayment(telegramUserId, refund);
+        return;
+      }
+    } catch (error) {
+      logger.error({ error, updateId: update.update_id }, 'Payment webhook handler error');
     }
-  } catch (error) {
-    logger.error({ error, updateId: update.update_id }, 'Payment webhook handler error');
-  }
-});
+  }),
+);
 
 // ============================================================================
 // PRODUCT CATALOG
@@ -308,22 +312,7 @@ import { prisma } from '../../utils/db.js';
  * The secret is an HMAC of "main-bot-webhook" using JWT_SECRET.
  */
 function verifyMainBotWebhookSecret(secretToken: string | undefined): boolean {
-  if (!secretToken) return false;
-
-  const expected = crypto
-    .createHmac('sha256', env.JWT_SECRET)
-    .update('main-bot-webhook')
-    .digest('hex')
-    .slice(0, 64);
-
-  try {
-    return crypto.timingSafeEqual(
-      Buffer.from(secretToken),
-      Buffer.from(expected),
-    );
-  } catch {
-    return false;
-  }
+  return verifySecretToken(secretToken, mainBotWebhookSecret());
 }
 
 /**
@@ -331,11 +320,7 @@ function verifyMainBotWebhookSecret(secretToken: string | undefined): boolean {
  * Used when setting up the main bot webhook.
  */
 export function getMainBotWebhookSecret(): string {
-  return crypto
-    .createHmac('sha256', env.JWT_SECRET)
-    .update('main-bot-webhook')
-    .digest('hex')
-    .slice(0, 64);
+  return mainBotWebhookSecret();
 }
 
 export default router;

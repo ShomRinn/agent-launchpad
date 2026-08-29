@@ -17,7 +17,7 @@ import { userService } from './user.service.js';
 import { analyticsService } from './analytics.service.js';
 import { env } from '../config/index.js';
 import { createChildLogger } from '../utils/logger.js';
-import crypto from 'crypto';
+import { mainBotWebhookSecret } from '../utils/webhook-secret.js';
 
 const logger = createChildLogger('payment-service');
 
@@ -1004,11 +1004,7 @@ class PaymentService {
     }
 
     const webhookUrl = `${baseUrl.replace(/\/$/, '')}/api/v1/payments/webhook`;
-    const secret = crypto
-      .createHmac('sha256', env.JWT_SECRET)
-      .update('main-bot-webhook')
-      .digest('hex')
-      .slice(0, 64);
+    const secret = mainBotWebhookSecret();
 
     try {
       await setWebhook(env.TELEGRAM_BOT_TOKEN, {

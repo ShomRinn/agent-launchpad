@@ -1,4 +1,3 @@
-import crypto from 'crypto';
 import { promises as fs } from 'fs';
 import path from 'path';
 import sharp from 'sharp';
@@ -21,6 +20,7 @@ import { characterCache } from './cache/character.cache.js';
 import { env } from '../config/index.js';
 import { createChildLogger } from '../utils/logger.js';
 import { CharacterStatus, type BotInstance, type BotStatus } from '@prisma/client';
+import { characterWebhookSecret } from '../utils/webhook-secret.js';
 
 const logger = createChildLogger('bot-service');
 
@@ -440,11 +440,7 @@ class BotService {
    * Telegram sends this in X-Telegram-Bot-Api-Secret-Token header.
    */
   private generateWebhookSecret(characterId: string): string {
-    return crypto
-      .createHmac('sha256', env.JWT_SECRET)
-      .update(`webhook:${characterId}`)
-      .digest('hex')
-      .slice(0, 64);
+    return characterWebhookSecret(characterId);
   }
 
   /**
