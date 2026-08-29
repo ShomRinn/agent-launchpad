@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { prisma } from '../utils/db.js';
 import { decrypt } from '../utils/encryption.js';
 import { characterWebhookSecret, verifySecretToken } from '../utils/webhook-secret.js';
+import { miniAppButton } from '../utils/mini-app-link.js';
 import {
   sendMessage,
   sendMessageDraft,
@@ -285,7 +286,7 @@ class MessageHandlerService {
       await sendMessage(botToken, {
         chat_id: message.chat.id,
         text: '⭐ This character is available for Plus subscribers only.\n\nUpgrade to Plus to chat with premium characters!',
-        reply_markup: this.buildMiniAppButton('Upgrade to Plus', `/plus`),
+        reply_markup: await this.buildMiniAppButton('Upgrade to Plus', `/plus`),
       });
       return;
     }
@@ -456,7 +457,7 @@ class MessageHandlerService {
           chat_id: message.chat.id,
           text: `${photoOutcome.cleanedText}\n\n${note}`,
           parse_mode: 'HTML',
-          reply_markup: this.buildMiniAppButton('⚡ Buy Energy', `/catalog/${characterId}?buy=energy`),
+          reply_markup: await this.buildMiniAppButton('⚡ Buy Energy', `/catalog/${characterId}?buy=energy`),
         });
       } else {
         await sendMessage(botToken, {
@@ -576,7 +577,7 @@ class MessageHandlerService {
       case '/menu': {
         const character = await this.getCharacterContext(characterId);
         const name = character?.name ?? 'this character';
-        const keyboard = this.buildMenuKeyboard(characterId, name);
+        const keyboard = await this.buildMenuKeyboard(characterId, name);
         await sendMessage(botToken, {
           chat_id: message.chat.id,
           text: `📋 <b>Menu</b>\n\nChoose an action for ${this.escapeHtml(name)}:`,
@@ -598,7 +599,7 @@ class MessageHandlerService {
                 `⚡ Energy: ${energy.totalAvailable}\n\n` +
                 (energy.totalAvailable < 5 ? `Running low? Buy more energy!` : `You're good to go! 🚀`),
               reply_markup: energy.totalAvailable < 5
-                ? this.buildMiniAppButton('Buy Energy', `/catalog/${characterId}?buy=energy`)
+                ? await this.buildMiniAppButton('Buy Energy', `/catalog/${characterId}?buy=energy`)
                 : undefined,
             });
           }
@@ -657,10 +658,7 @@ class MessageHandlerService {
     const buttons: Array<Array<{ text: string; url?: string; callback_data?: string; web_app?: { url: string } }>> = [];
 
     // Mini App button to view full character profile
-    const baseUrl = env.TELEGRAM_MINI_APP_URL || 'http://localhost:3000';
-    buttons.push([
-      { text: '🌐 Open in App', web_app: { url: `${baseUrl.replace(/\/$/, '')}/catalog/${characterId}` } },
-    ]);
+    buttons.push([await miniAppButton('🌐 Open in App', `/catalog/${characterId}`)]);
 
     // Action buttons row
     buttons.push([
@@ -872,7 +870,7 @@ class MessageHandlerService {
     const character = await this.getCharacterContext(characterId);
     const name = character?.name ?? 'this character';
 
-    const keyboard = this.buildMenuKeyboard(characterId, name);
+    const keyboard = await this.buildMenuKeyboard(characterId, name);
 
     await editMessageText(
       botToken,
@@ -1066,9 +1064,6 @@ class MessageHandlerService {
     botToken: string,
     query: TgCallbackQuery,
   ): Promise<void> {
-    const baseUrl = env.TELEGRAM_MINI_APP_URL || 'http://localhost:3000';
-    const url = `${baseUrl.replace(/\/$/, '')}/catalog/${characterId}?buy=energy`;
-
     await answerCallbackQuery(botToken, query.id, {
       text: 'Opening energy purchase page...',
     });
@@ -1080,7 +1075,7 @@ class MessageHandlerService {
         text: '⚡ Tap below to buy more energy:',
         reply_markup: {
           inline_keyboard: [
-            [{ text: '⚡ Buy Energy', web_app: { url } }],
+            [await miniAppButton('⚡ Buy Energy', `/catalog/${characterId}?buy=energy`)],
           ],
         },
       }).catch(() => {});
@@ -1095,9 +1090,6 @@ class MessageHandlerService {
     botToken: string,
     query: TgCallbackQuery,
   ): Promise<void> {
-    const baseUrl = env.TELEGRAM_MINI_APP_URL || 'http://localhost:3000';
-    const url = `${baseUrl.replace(/\/$/, '')}/catalog/${characterId}`;
-
     await answerCallbackQuery(botToken, query.id, {
       text: 'Opening character profile...',
     });
@@ -1108,7 +1100,7 @@ class MessageHandlerService {
         text: '🌐 Tap below to view the full profile:',
         reply_markup: {
           inline_keyboard: [
-            [{ text: '🌐 Open Profile', web_app: { url } }],
+            [await miniAppButton('🌐 Open Profile', `/catalog/${characterId}`)],
           ],
         },
       }).catch(() => {});
@@ -1118,19 +1110,15 @@ class MessageHandlerService {
   /**
    * Build the main menu inline keyboard for a character bot.
    */
-  private buildMenuKeyboard(
+  private async buildMenuKeyboard(
     characterId: string,
     _characterName: string,
-  ): Record<string, unknown> {
-    const baseUrl = env.TELEGRAM_MINI_APP_URL || 'http://localhost:3000';
-    const profileUrl = `${baseUrl.replace(/\/$/, '')}/catalog/${characterId}`;
-    const energyUrl = `${baseUrl.replace(/\/$/, '')}/catalog/${characterId}?buy=energy`;
-
+  ): Promise<Record<string, unknown>> {
     return {
       inline_keyboard: [
         [
-          { text: '🌐 View Profile', web_app: { url: profileUrl } },
-          { text: '⚡ Buy Energy', web_app: { url: energyUrl } },
+          await miniAppButton('🌐 View Profile', `/catalog/${characterId}`),
+          await miniAppButton('⚡ Buy Energy', `/catalog/${characterId}?buy=energy`),
         ],
         [
           { text: '⭐ Rate Character', callback_data: 'rate_start' },
@@ -1231,7 +1219,7 @@ class MessageHandlerService {
           `${cleanedText || ''}\n\n⚡ A photo costs ${costEnergy} energy and you don't have enough. ` +
           `Top up to unlock pics 💕`.trim(),
         parse_mode: 'HTML',
-        reply_markup: this.buildMiniAppButton('Buy Energy', `/catalog/${character.characterId}?buy=energy`),
+        reply_markup: await this.buildMiniAppButton('Buy Energy', `/catalog/${character.characterId}?buy=energy`),
       }).catch(() => {});
       return { handled: true, cleanedText };
     }
@@ -2140,27 +2128,17 @@ class MessageHandlerService {
       text:
         `⚡ You've run out of energy to chat with ${characterName}.\n\n` +
         `Buy more energy or wait for your daily free energy to reset!`,
-      reply_markup: this.buildMiniAppButton('Buy Energy', `/catalog/${characterId}?buy=energy`),
+      reply_markup: await this.buildMiniAppButton('Buy Energy', `/catalog/${characterId}?buy=energy`),
     });
   }
 
-  private buildMiniAppButton(
+  private async buildMiniAppButton(
     text: string,
     path: string,
-  ): Record<string, unknown> {
-    const baseUrl = env.TELEGRAM_MINI_APP_URL || `http://localhost:3000`;
-    // `web_app` (not `url`) launches the page as a Telegram Mini App so the
-    // SDK / initData / Stars sheet all work. Telegram requires HTTPS here.
-    return {
-      inline_keyboard: [
-        [
-          {
-            text,
-            web_app: { url: `${baseUrl.replace(/\/$/, '')}${path}` },
-          },
-        ],
-      ],
-    };
+  ): Promise<Record<string, unknown>> {
+    // Routed through the platform bot so Telegram signs the resulting initData
+    // with TELEGRAM_BOT_TOKEN — see utils/mini-app-link.ts.
+    return { inline_keyboard: [[await miniAppButton(text, path)]] };
   }
 
   private async trackMessage(

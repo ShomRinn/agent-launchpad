@@ -8,6 +8,7 @@ import { SessionActivityTracker } from '@/components/session';
 import { LoginScreen } from '@/components/login-screen';
 import { OpenInTelegram } from '@/components/open-in-telegram';
 import { SettingsProvider } from '@/lib/settings';
+import { StartParamRouter } from '@/components/start-param-router';
 
 interface ProvidersProps {
   children: ReactNode;
@@ -49,6 +50,7 @@ export function Providers({ children }: ProvidersProps) {
             <AuthBoundary>
               <AuthGate>
                 <SessionActivityTracker />
+                <StartParamRouter />
                 {children}
               </AuthGate>
             </AuthBoundary>
