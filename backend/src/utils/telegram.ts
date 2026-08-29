@@ -1,7 +1,5 @@
 import crypto from 'crypto';
 import { env } from '../config/index.js';
-import { prisma } from './db.js';
-import { decrypt } from './encryption.js';
 import { createChildLogger } from './logger.js';
 
 const logger = createChildLogger('telegram');
@@ -156,40 +154,25 @@ export function isInitDataExpired(authDate: number, maxAgeSeconds: number = 3600
 /**
  * Validate and parse initData in one step.
  *
- * The Mini App may be launched from either the main bot OR any character bot
- * (via a `web_app` inline button). Each signs initData with its own token, so
- * we try the main token first and fall back to scanning character bot tokens
- * stored in the DB.
+ * The Mini App always launches under the platform bot, so initData is always
+ * signed with TELEGRAM_BOT_TOKEN. Character bots link in via
+ * t.me/<platform_bot>?startapp=<path> rather than a `web_app` button, which
+ * would be signed with their own creator-supplied token.
  */
 export async function validateAndParseInitData(
   initData: string,
   options: { maxAgeSeconds?: number; skipExpiry?: boolean } = {}
 ): Promise<{ valid: boolean; data: TelegramInitData | null; error?: string }> {
-  // Validate hash — try main bot first
-  let signatureOk = validateInitData(initData, env.TELEGRAM_BOT_TOKEN);
-
-  // Fallback: try every character bot token until one matches.
-  // Only hits the DB when the main token fails, so normal main-bot logins
-  // pay nothing.
-  if (!signatureOk) {
-    const bots = await prisma.character.findMany({
-      where: { botToken: { not: null } },
-      select: { botToken: true },
-    });
-    for (const bot of bots) {
-      if (!bot.botToken) continue;
-      let token: string;
-      try {
-        token = decrypt(bot.botToken);
-      } catch {
-        continue;
-      }
-      if (validateInitData(initData, token)) {
-        signatureOk = true;
-        break;
-      }
-    }
-  }
+  // Only the platform token may establish identity.
+  //
+  // This used to fall back to trying every character bot token in the DB.
+  // Registration is self-service, so that handed every creator a key the
+  // platform trusted: sign initData naming any Telegram user id and the login
+  // succeeded as that account, admins included. Character bots reach the Mini
+  // App through a t.me/<platform_bot>?startapp= link (utils/mini-app-link.ts),
+  // so Telegram signs with TELEGRAM_BOT_TOKEN and their tokens are never
+  // consulted here.
+  const signatureOk = validateInitData(initData, env.TELEGRAM_BOT_TOKEN);
 
   if (!signatureOk) {
     return { valid: false, data: null, error: 'Invalid signature' };

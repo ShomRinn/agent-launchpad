@@ -79,7 +79,11 @@ class AuthService {
   ): Promise<LoginResult> {
     // Validate and parse initData
     const { valid, data, error } = await validateAndParseInitData(initData, {
-      maxAgeSeconds: options.maxAgeSeconds ?? 86400, // 24 hours default
+      // 1 hour, matching isInitDataExpired's own default. Was 24 hours, which
+      // left a captured initData string replayable for a full day. Not tighter
+      // than this: the client re-logins from a launch that may have happened a
+      // while ago, and it already falls back to the cached token if this fails.
+      maxAgeSeconds: options.maxAgeSeconds ?? 3600,
     });
 
     if (!valid || !data) {
