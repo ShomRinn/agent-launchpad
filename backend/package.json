@@ -11,7 +11,8 @@
     "lint:fix": "eslint src --ext .ts --fix",
     "format": "prettier --write \"src/**/*.ts\"",
     "format:check": "prettier --check \"src/**/*.ts\"",
-    "test": "vitest",
+    "test": "vitest run",
+    "test:watch": "vitest",
     "test:coverage": "vitest --coverage",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",
@@ -21,7 +22,8 @@
     "db:reset:force": "tsx scripts/reset-db.ts --force",
     "db:reset:empty": "prisma migrate reset --force --skip-seed",
     "db:studio": "prisma studio",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "typecheck:test": "tsc --noEmit -p tsconfig.test.json"
   },
   "keywords": [
     "telegram",

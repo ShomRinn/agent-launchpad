@@ -39,7 +39,9 @@ export function decrypt(encoded: string): string {
   const key = deriveKey();
   const packed = Buffer.from(encoded, 'base64');
 
-  if (packed.length < IV_LENGTH + AUTH_TAG_LENGTH + 1) {
+  // A valid envelope is iv(12) + authTag(16) + ciphertext(N>=0), so 28 bytes
+  // is the legitimate minimum — an empty plaintext encrypts to exactly that.
+  if (packed.length < IV_LENGTH + AUTH_TAG_LENGTH) {
     throw new Error('Invalid encrypted data: too short');
   }
 
