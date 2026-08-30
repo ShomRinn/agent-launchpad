@@ -528,16 +528,75 @@ class PaymentService {
 
     logger.info({ telegramUserId, chargeId, amount: refund.total_amount }, 'Payment refunded');
 
-    await prisma.starTransaction.updateMany({
+    const transaction = await prisma.starTransaction.findUnique({
       where: { telegramPaymentId: chargeId },
-      data: {
-        status: 'REFUNDED',
-        updatedAt: new Date(),
-      },
     });
 
-    // Note: we don't claw back energy — that's a business decision.
-    // For subscriptions, the next renewal will just not happen.
+    if (!transaction) {
+      logger.warn({ chargeId }, 'Refund for an unknown charge');
+      return;
+    }
+
+    if (transaction.status === 'REFUNDED') {
+      logger.info({ chargeId }, 'Refund already processed, skipping');
+      return;
+    }
+
+    // Reverse the grant in the same transaction that marks the row REFUNDED.
+    //
+    // This used to flip the status and stop, with a comment saying the
+    // clawback was "a business decision". In practice it meant: buy 3,500
+    // energy, refund it through Telegram, keep the energy. Same for Plus —
+    // the subscription stayed active for the rest of the period, paid for
+    // with money that had been returned.
+    //
+    // Balances clamp at zero rather than going negative. If the energy is
+    // already spent, that spend is a loss to absorb; a negative balance would
+    // silently lock the account out of the free daily allowance too.
+    await prisma.$transaction(async (tx) => {
+      await tx.starTransaction.update({
+        where: { id: transaction.id },
+        data: { status: 'REFUNDED', updatedAt: new Date() },
+      });
+
+      const user = await tx.user.findUnique({
+        where: { id: transaction.userId },
+        select: { bonusEnergy: true },
+      });
+      if (!user) return;
+
+      const granted = transaction.energyAmount ?? 0;
+      const clawback = Math.min(granted, user.bonusEnergy);
+
+      const data: { bonusEnergy?: number; isPlus?: boolean; plusExpiresAt?: null } = {};
+      if (clawback > 0) data.bonusEnergy = user.bonusEnergy - clawback;
+
+      if (transaction.type === 'PLUS_SUBSCRIPTION') {
+        data.isPlus = false;
+        data.plusExpiresAt = null;
+      }
+
+      if (Object.keys(data).length > 0) {
+        await tx.user.update({ where: { id: transaction.userId }, data });
+      }
+
+      logger.info(
+        {
+          chargeId,
+          userId: transaction.userId,
+          granted,
+          clawedBack: clawback,
+          unrecovered: granted - clawback,
+          plusRevoked: transaction.type === 'PLUS_SUBSCRIPTION',
+        },
+        'Refund reversed',
+      );
+    });
+
+    await Promise.all([
+      energyService.invalidateUserEnergy(transaction.userId),
+      userService.invalidateUserCache(transaction.userId),
+    ]);
   }
 
   // ========================================================================
