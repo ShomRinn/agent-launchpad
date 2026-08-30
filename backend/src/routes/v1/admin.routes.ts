@@ -139,10 +139,38 @@ router.get('/users', async (req: Request, res: Response) => {
 
 /**
  * POST /api/v1/admin/users/:id/ban
+ *
+ * Refuses to ban an operator. `authenticateJwt` rejects a banned account
+ * (telegramAuth.ts) before `requireAdmin` ever runs, so an operator who lands
+ * here on their own id — or on a colleague's — locks that account out of the
+ * console permanently: /unban is behind the same middleware that just refused
+ * them, and the only way back is direct database access. The resolve endpoint
+ * has carried this guard since the report resolutions were made real; this is
+ * the same rule on the path an operator is far more likely to press.
  */
 router.post('/users/:id/ban', validate(reasonBody), async (req: Request<{ id: string }>, res: Response) => {
   try {
     const { reason } = req.body ?? {};
+
+    const target = await prisma.user.findUnique({
+      where: { id: req.params.id },
+      select: { id: true, telegramId: true },
+    });
+
+    if (!target) {
+      sendError(res, ErrorCodes.NOT_FOUND, 'User not found', 404);
+      return;
+    }
+
+    if (isAdminTelegramId(target.telegramId)) {
+      sendError(
+        res,
+        ErrorCodes.FORBIDDEN,
+        'That account belongs to an operator. Remove them from ADMIN_TELEGRAM_IDS first.',
+        403,
+      );
+      return;
+    }
 
     const user = await prisma.user.update({
       where: { id: req.params.id },
