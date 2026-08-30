@@ -1,0 +1,8 @@
+node_modules
+.next
+backend
+.git
+.github
+*.log
+.env*
+!.env.example

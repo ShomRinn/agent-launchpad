@@ -1,0 +1,121 @@
+# Production topology: web + api + datastores, all behind a TLS terminator.
+#
+#   docker compose -f docker-compose.prod.yml up -d --build
+#
+# backend/docker-compose.yml stays the local-development stack. This one exists
+# because there was no way to deploy the frontend at all — only the API was
+# containerised, so "production" meant `pnpm dev` behind a rotating quick
+# tunnel, and every tunnel rotation silently broke every character bot's
+# webhook.
+#
+# Required in backend/.env:
+#   NODE_ENV=production
+#   WEBHOOK_BASE_URL=https://your-domain        (NOT a quick tunnel — the
+#                                                hostname must be stable)
+#   TELEGRAM_MINI_APP_URL=https://your-domain
+#   JWT_SECRET, BOT_ENCRYPTION_KEY, POSTGRES_PASSWORD, REDIS_PASSWORD
+
+services:
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      - NODE_ENV=production
+      # Server-side rewrite target; the browser never sees this.
+      - BACKEND_URL=http://api:3001
+    ports:
+      - '127.0.0.1:${WEB_PORT:-3000}:3000'
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+    networks: [app-network]
+
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    env_file:
+      - ./backend/.env
+    environment:
+      # Only compose-topology values here. A secret set in `environment:`
+      # overrides env_file and silently discards the operator's own.
+      - NODE_ENV=production
+      - PORT=3001
+      - DATABASE_URL=postgresql://postgres:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/agent_launchpad?schema=public
+      - REDIS_URL=redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD}@redis:6379
+    volumes:
+      - uploads:/app/uploads
+    ports:
+      - '127.0.0.1:${API_PORT:-3001}:3001'
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    networks: [app-network]
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      - POSTGRES_DB=agent_launchpad
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./backups:/backups
+    # Not published at all in production — only the API needs it, over
+    # app-network.
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U postgres']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    networks: [app-network]
+
+  redis:
+    image: redis:7-alpine
+    command: >
+      redis-server --appendonly yes
+      --requirepass ${REDIS_PASSWORD:?set REDIS_PASSWORD}
+    environment:
+      - REDIS_PASSWORD=${REDIS_PASSWORD:?set REDIS_PASSWORD}
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ['CMD-SHELL', 'redis-cli -a "$$REDIS_PASSWORD" ping | grep -q PONG']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    networks: [app-network]
+
+  # Nightly pg_dump into ./backups with retention. There was no backup of any
+  # kind, and creator_earnings is genuinely unreconstructible — revenue is
+  # attributed per message with no audit row to replay from.
+  backup:
+    image: postgres:16-alpine
+    environment:
+      - PGPASSWORD=${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      - BACKUP_RETENTION_DAYS=${BACKUP_RETENTION_DAYS:-14}
+    volumes:
+      - ./backups:/backups
+      - ./backend/scripts/backup.sh:/backup.sh:ro
+    entrypoint: ['/bin/sh', '/backup.sh']
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    networks: [app-network]
+
+volumes:
+  postgres-data:
+  redis-data:
+  uploads:
+
+networks:
+  app-network:
+    driver: bridge

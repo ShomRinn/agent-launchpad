@@ -254,7 +254,9 @@ model StarTransaction {
   id              String            @id @default(cuid())
 
   userId          String            @map("user_id")
-  user            User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // Restrict, not Cascade: DELETE /users/me would otherwise destroy the
+  // payment record. Account deletion must settle or anonymise these first.
+  user            User              @relation(fields: [userId], references: [id], onDelete: Restrict)
 
   // Telegram payment data
   telegramPaymentId String?         @unique @map("telegram_payment_id")
@@ -296,7 +298,8 @@ model CreatorEarning {
   id              String    @id @default(cuid())
 
   creatorId       String    @map("creator_id")
-  creator         User      @relation(fields: [creatorId], references: [id], onDelete: Cascade)
+  // Restrict, not Cascade: earnings are the payout record. See StarTransaction.
+  creator         User      @relation(fields: [creatorId], references: [id], onDelete: Restrict)
 
   characterId     String    @map("character_id")
   character       Character @relation(fields: [characterId], references: [id], onDelete: Cascade)

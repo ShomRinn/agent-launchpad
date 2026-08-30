@@ -47,6 +47,15 @@ RUN pnpm install --prod --frozen-lockfile
 # Copy built files from builder
 COPY --from=builder /app/dist ./dist
 
+# The prisma CLI, so the entrypoint can apply migrations. It is a devDependency
+# and `pnpm install --prod` skips it, which is why SETUP.md's documented
+# `docker compose exec api pnpm db:migrate:prod` failed inside this image.
+COPY --from=builder /app/node_modules/prisma ./node_modules/prisma
+COPY --from=builder /app/node_modules/.bin/prisma ./node_modules/.bin/prisma
+
+COPY docker-entrypoint.sh ./docker-entrypoint.sh
+RUN chmod +x ./docker-entrypoint.sh
+
 # Change ownership
 RUN chown -R nodejs:nodejs /app
 
@@ -60,5 +69,6 @@ EXPOSE 3001
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
   CMD wget --no-verbose --tries=1 --spider http://localhost:3001/api/health || exit 1
 
-# Start command
+# Migrations run on start, then the server execs in place.
+ENTRYPOINT ["./docker-entrypoint.sh"]
 CMD ["node", "dist/index.js"]

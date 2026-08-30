@@ -8,6 +8,7 @@ import { userService, DAILY_FREE_ENERGY, PLUS_DAILY_ENERGY } from '../../service
 import { energyService } from '../../services/energy.service.js';
 import { createChildLogger } from '../../utils/logger.js';
 import { parseLimit, parsePage } from '../../utils/pagination.js';
+import { sessionService } from '../../services/cache/session.service.js';
 
 const logger = createChildLogger('users-routes');
 const router: IRouter = Router();
@@ -502,11 +503,42 @@ router.delete('/me', async (req: Request, res: Response) => {
   try {
     const userId = req.user!.id;
 
-    // Delete all user data (cascading from Prisma schema)
+    // StarTransaction and CreatorEarning are onDelete: Restrict — they are the
+    // payment and payout record, and cascading them away with the account was
+    // destroying financial history a hard delete can never justify.
+    //
+    // So: anonymise instead of deleting when money is attached. Everything
+    // personal goes; the ledger rows keep their foreign key.
+    const [payments, earnings] = await Promise.all([
+      prisma.starTransaction.count({ where: { userId } }),
+      prisma.creatorEarning.count({ where: { creatorId: userId } }),
+    ]);
+
+    if (payments > 0 || earnings > 0) {
+      await prisma.user.update({
+        where: { id: userId },
+        data: {
+          firstName: 'Deleted user',
+          lastName: null,
+          username: null,
+          avatarUrl: null,
+          isBanned: true,
+          banReason: 'Account deleted by user',
+          notificationsEnabled: false,
+        },
+      });
+
+      await sessionService.invalidateAllUserSessions(userId);
+
+      logger.info({ userId, payments, earnings }, 'User account anonymised (financial history retained)');
+      sendSuccess(res, { deleted: true, anonymised: true });
+      return;
+    }
+
     await prisma.user.delete({ where: { id: userId } });
 
     logger.info({ userId }, 'User account deleted');
-    sendSuccess(res, { deleted: true });
+    sendSuccess(res, { deleted: true, anonymised: false });
   } catch (error) {
     logger.error({ error }, 'Failed to delete account');
     sendError(res, ErrorCodes.INTERNAL_ERROR, 'Failed to delete account', 500);

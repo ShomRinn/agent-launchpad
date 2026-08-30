@@ -13,4 +13,4 @@ tsconfig.tsbuildinfo
 
 # Dev-server / tunnel logs
 *.log
-cloudflared.out
+cloudflared.outbackups/
