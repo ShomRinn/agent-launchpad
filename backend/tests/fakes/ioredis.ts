@@ -79,8 +79,8 @@ export class RedisFake {
 
   async set(key: string, value: string, ...args: unknown[]): Promise<'OK' | null> {
     const flags = args.map((a) => String(a).toUpperCase());
-    const nx = flags.includes('NX');
-    if (nx && this.live(key)) return null;
+    if (flags.includes('NX') && this.live(key)) return null;
+    if (flags.includes('XX') && !this.live(key)) return null;
 
     const exIndex = flags.indexOf('EX');
     const ttl = exIndex >= 0 ? Number(args[exIndex + 1]) : undefined;

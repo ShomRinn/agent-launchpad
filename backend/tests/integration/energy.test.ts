@@ -127,7 +127,7 @@ describe('energy deduction against a live database', () => {
 
     const res = await request(app)
       .get(`${API}/users/me/energy`)
-      .set('Authorization', authHeader(user));
+      .set('Authorization', await authHeader(user));
 
     expect(res.status).toBe(200);
     const row = await readEnergy(user.id);
@@ -142,7 +142,7 @@ describe('withdrawals', () => {
 
     const res = await request(app)
       .post(`${API}/creators/withdrawals`)
-      .set('Authorization', authHeader(creator))
+      .set('Authorization', await authHeader(creator))
       .send({});
 
     expect(res.status).toBe(503);
@@ -154,7 +154,7 @@ describe('withdrawals', () => {
 
     const res = await request(app)
       .get(`${API}/creators/earnings/summary`)
-      .set('Authorization', authHeader(creator));
+      .set('Authorization', await authHeader(creator));
 
     expect(res.status).toBe(200);
     expect(res.body.data.payoutsEnabled).toBe(false);

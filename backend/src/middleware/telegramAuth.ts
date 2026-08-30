@@ -4,6 +4,7 @@ import { verifyToken, type JwtPayload } from '../utils/jwt.js';
 import { sendError, ErrorCodes } from '../utils/response.js';
 import { createChildLogger } from '../utils/logger.js';
 import { prisma } from '../utils/db.js';
+import { sessionService } from '../services/cache/session.service.js';
 import { env } from '../config/index.js';
 import type { User } from '@prisma/client';
 
@@ -72,11 +73,27 @@ export function authenticateJwt(req: Request, res: Response, next: NextFunction)
   }
 
   req.jwtPayload = payload;
-  req.sessionToken = token;
 
-  // Load user asynchronously
-  loadUser(payload.userId)
-    .then((user) => {
+  // The session store is keyed by the opaque session token carried in the
+  // `sessionId` claim — NOT by the bearer JWT. This used to assign the JWT
+  // itself, so logout deleted a key that never existed, `isCurrent` could
+  // never be true, and "revoke other sessions" matched nothing and revoked
+  // the caller's own. Signature validity alone also meant a stolen token
+  // stayed good for its full 7 days with no kill switch but banning.
+  if (!payload.sessionId) {
+    sendError(res, ErrorCodes.INVALID_TOKEN, 'Token predates session binding', 401);
+    return;
+  }
+  req.sessionToken = payload.sessionId;
+
+  Promise.all([loadUser(payload.userId), sessionService.getSession(payload.sessionId)])
+    .then(([user, session]) => {
+      if (!session) {
+        // Revoked, or expired out of Redis.
+        sendError(res, ErrorCodes.INVALID_TOKEN, 'Session is no longer valid', 401);
+        return;
+      }
+
       if (!user) {
         sendError(res, ErrorCodes.UNAUTHORIZED, 'User not found', 401);
         return;
@@ -86,6 +103,10 @@ export function authenticateJwt(req: Request, res: Response, next: NextFunction)
         sendError(res, ErrorCodes.FORBIDDEN, 'Account suspended', 403);
         return;
       }
+
+      // Keeps lastActiveAt meaningful. Fire-and-forget: it must not add
+      // latency to, or fail, the request.
+      void sessionService.touchSession(payload.sessionId as string).catch(() => {});
 
       req.user = user;
       next();

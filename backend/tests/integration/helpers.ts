@@ -1,5 +1,6 @@
 import { prisma } from '../../src/utils/db.js';
 import { generateToken } from '../../src/utils/jwt.js';
+import { sessionService } from '../../src/services/cache/session.service.js';
 import { encrypt } from '../../src/utils/encryption.js';
 import type { Character, User } from '@prisma/client';
 
@@ -52,9 +53,28 @@ export async function makeCharacter(
   });
 }
 
-/** Bearer header for a user, signed the way the real login path signs. */
-export function authHeader(user: User): string {
-  return `Bearer ${generateToken({ userId: user.id, telegramId: user.telegramId.toString() })}`;
+/**
+ * Bearer header for a user, minted the way the real login path mints one:
+ * a live session in the store plus its opaque token in the `sessionId` claim.
+ *
+ * A token without a session is rejected — that is the point of C1 — so this
+ * has to create one rather than just sign a payload.
+ */
+export async function authHeader(user: User): Promise<string> {
+  const { token } = await sessionService.createSession({
+    userId: user.id,
+    telegramId: user.telegramId.toString(),
+    firstName: user.firstName,
+    isPlus: user.isPlus,
+    isCreator: user.isCreator,
+    ...(user.username ? { username: user.username } : {}),
+  });
+
+  return `Bearer ${generateToken({
+    userId: user.id,
+    telegramId: user.telegramId.toString(),
+    sessionId: token,
+  })}`;
 }
 
 /** Current daily + bonus energy straight from the row, bypassing any cache. */

@@ -255,7 +255,7 @@ describe('bot lifecycle authorization', () => {
 
     const res = await request(app)
       [method](`${API}/characters/${character.id}/${suffix}`)
-      .set('Authorization', authHeader(intruder));
+      .set('Authorization', await authHeader(intruder));
 
     expect(res.status).toBe(404);
   });
@@ -267,10 +267,10 @@ describe('bot lifecycle authorization', () => {
 
     const notOwned = await request(app)
       .post(`${API}/characters/${character.id}/bot/stop`)
-      .set('Authorization', authHeader(intruder));
+      .set('Authorization', await authHeader(intruder));
     const missing = await request(app)
       .post(`${API}/characters/clx0000000000000000000000/bot/stop`)
-      .set('Authorization', authHeader(intruder));
+      .set('Authorization', await authHeader(intruder));
 
     expect(notOwned.status).toBe(missing.status);
     expect(notOwned.body).toEqual(missing.body);
@@ -282,7 +282,7 @@ describe('bot lifecycle authorization', () => {
 
     const res = await request(app)
       .get(`${API}/characters/${character.id}/bot/status`)
-      .set('Authorization', authHeader(owner));
+      .set('Authorization', await authHeader(owner));
 
     expect(res.status).not.toBe(404);
     expect(res.status).toBeLessThan(500);
@@ -291,7 +291,7 @@ describe('bot lifecycle authorization', () => {
   it.each(['/bots/fleet', '/bots/runner/stats'])('%s requires admin', async (route) => {
     const user = await makeUser({ isCreator: true });
 
-    const res = await request(app).get(`${API}${route}`).set('Authorization', authHeader(user));
+    const res = await request(app).get(`${API}${route}`).set('Authorization', await authHeader(user));
 
     expect(res.status).toBe(403);
   });
@@ -301,7 +301,7 @@ describe('bot lifecycle authorization', () => {
 
     const res = await request(app)
       .get(`${API}/bots/fleet`)
-      .set('Authorization', authHeader(admin));
+      .set('Authorization', await authHeader(admin));
 
     expect(res.status).toBe(200);
   });
@@ -313,7 +313,7 @@ describe('admin routes', () => {
     async (route) => {
       const user = await makeUser();
 
-      const res = await request(app).get(`${API}${route}`).set('Authorization', authHeader(user));
+      const res = await request(app).get(`${API}${route}`).set('Authorization', await authHeader(user));
 
       expect(res.status).toBe(403);
     }

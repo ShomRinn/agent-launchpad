@@ -104,7 +104,10 @@ class SessionService {
     const ttl = await redis.ttl(key);
 
     if (ttl > 0) {
-      await redis.setex(key, ttl, JSON.stringify(session));
+      // XX: write only if the key still exists. A plain SETEX here reads the
+      // TTL and writes afterwards, so a concurrent logout landing in between
+      // would be undone — the write RESURRECTS the session it just deleted.
+      await redis.set(key, JSON.stringify(session), 'EX', ttl, 'XX');
     }
   }
 
