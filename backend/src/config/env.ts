@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import dotenv from 'dotenv';
+import { checkJwtSecret } from './secret-guard.js';
 
 dotenv.config();
 
@@ -134,6 +135,15 @@ if (!parsed.success) {
 }
 
 export const env = parsed.data;
+
+// JWT_SECRET is also the bot-token KEK and both webhook HMAC keys. Refusing a
+// published placeholder at boot is louder — and earlier — than discovering it
+// after tokens have been signed with it.
+const secretProblem = checkJwtSecret(env.JWT_SECRET);
+if (secretProblem) {
+  console.error(`❌ Refusing to start: ${secretProblem.reason}`);
+  process.exit(1);
+}
 
 export const isDev = env.NODE_ENV === 'development';
 export const isProd = env.NODE_ENV === 'production';

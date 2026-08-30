@@ -1,21 +1,22 @@
-version: '3.8'
-
 services:
   api:
     build:
       context: .
       dockerfile: Dockerfile
     ports:
-      - '3001:3001'
+      # Loopback only. Put a TLS terminator (tunnel, nginx, your platform's
+      # load balancer) in front rather than publishing the API on 0.0.0.0.
+      - '127.0.0.1:3001:3001'
     env_file:
       - .env
     environment:
-      - NODE_ENV=development
+      # Only values derived from this compose topology belong here. Anything
+      # set in `environment:` OVERRIDES env_file, so a secret written here
+      # silently discards the one the operator put in .env — which is how a
+      # placeholder JWT_SECRET ended up in force on every deployment.
       - PORT=3001
-      - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/agent_launchpad?schema=public
-      - REDIS_URL=redis://redis:6379
-      - JWT_SECRET=development-secret-key-change-in-production
-      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN}
+      - DATABASE_URL=postgresql://postgres:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in backend/.env}@postgres:5432/agent_launchpad?schema=public
+      - REDIS_URL=redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD in backend/.env}@redis:6379
     volumes:
       # Persist uploaded character avatars across container rebuilds.
       # Without this, every `docker compose build` wipes the in-container
@@ -33,10 +34,12 @@ services:
   postgres:
     image: postgres:16-alpine
     ports:
-      - '5432:5432'
+      # Loopback only — the API reaches this over app-network. Published on
+      # 0.0.0.0 with postgres/postgres, this was reachable from the whole LAN.
+      - '127.0.0.1:5432:5432'
     environment:
       - POSTGRES_USER=postgres
-      - POSTGRES_PASSWORD=postgres
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in backend/.env}
       - POSTGRES_DB=agent_launchpad
     volumes:
       - postgres-data:/var/lib/postgresql/data
@@ -52,29 +55,35 @@ services:
   redis:
     image: redis:7-alpine
     ports:
-      - '6379:6379'
+      - '127.0.0.1:6379:6379'
     volumes:
       - redis-data:/data
-    command: redis-server --appendonly yes
+    command: >
+      redis-server --appendonly yes
+      --requirepass ${REDIS_PASSWORD:?set REDIS_PASSWORD in backend/.env}
     healthcheck:
-      test: ['CMD', 'redis-cli', 'ping']
+      test: ['CMD-SHELL', 'redis-cli -a "$$REDIS_PASSWORD" ping | grep -q PONG']
       interval: 5s
       timeout: 5s
       retries: 5
+    environment:
+      - REDIS_PASSWORD=${REDIS_PASSWORD:?set REDIS_PASSWORD in backend/.env}
     restart: unless-stopped
     networks:
       - app-network
 
-  # Prisma Studio for database management (development only)
+  # Prisma Studio — an UNAUTHENTICATED database admin UI. Loopback only, and
+  # behind the `dev` profile so it never starts unless explicitly asked for:
+  #   docker compose --profile dev up prisma-studio
   prisma-studio:
     build:
       context: .
       dockerfile: Dockerfile
       target: builder
     ports:
-      - '5555:5555'
+      - '127.0.0.1:5555:5555'
     environment:
-      - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/agent_launchpad?schema=public
+      - DATABASE_URL=postgresql://postgres:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in backend/.env}@postgres:5432/agent_launchpad?schema=public
     command: npx prisma studio --port 5555 --hostname 0.0.0.0
     depends_on:
       postgres:
