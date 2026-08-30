@@ -36,6 +36,7 @@ import {
   type SubscriptionProduct,
 } from "@/hooks/use-payments"
 import { useEarningsSummary } from "@/hooks/use-earnings"
+import { dailyEnergyLimit } from '@/lib/energy'
 
 // ============================================================================
 // MEMOIZED COMPONENTS
@@ -509,7 +510,7 @@ export default function ProfilePage() {
   const isPlusUser = user?.isPlus ?? false
   // Free users get 10⚡/day; subscribers get 20⚡/day. Bonus pool (purchased /
   // subscription energy) is separate and consumed only after the daily runs out.
-  const dailyMax = isPlusUser ? 20 : 10
+  const dailyMax = dailyEnergyLimit(isPlusUser)
   const dailyUsed = user?.dailyEnergyUsed ?? 0
   const dailyRemaining = Math.max(0, dailyMax - dailyUsed)
   const bonusEnergy = user?.bonusEnergy ?? 0

@@ -1,4 +1,5 @@
 import type { AuthUser } from './types';
+import { dailyEnergyLimit } from '../energy';
 
 /**
  * Permission checks for role-based access control
@@ -144,7 +145,7 @@ export function canEditCharacter(
  */
 export function getDailyEnergyLimit(user: AuthUser | null): number {
   if (!user) return 0;
-  return user.isPlus ? 50 : 10;
+  return dailyEnergyLimit(user.isPlus);
 }
 
 /**

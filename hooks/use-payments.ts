@@ -42,8 +42,10 @@ export interface ProductCatalog {
 }
 
 export interface EnergyBalance {
-  userId: string;
+  /** Not returned by GET /users/me/energy/:characterId. */
+  userId?: string;
   characterId: string;
+  characterName?: string;
   characterEnergy: number;
   dailyEnergyRemaining: number;
   bonusEnergy: number;
@@ -109,15 +111,19 @@ export function usePaymentProducts() {
  * Fetch energy balance for a specific character.
  */
 export function useEnergyBalance(characterId: string | null) {
-  const key = characterId ? `/energy/balance/${characterId}` : null;
+  // Was `/energy/balance/:id` — there is no /energy router, so this 404'd and
+  // `balance` was permanently null. That silently hid the balance line in the
+  // purchase sheet and swapped the Energy stat tile for a generic "Access"
+  // label. The real endpoint wraps its payload as { energy: {...} }.
+  const key = characterId ? `/users/me/energy/${characterId}` : null;
 
-  const { data, error, isLoading, mutate } = useSWR<EnergyBalance>(
+  const { data, error, isLoading, mutate } = useSWR<{ energy: EnergyBalance }>(
     key,
     fetchApi,
     { revalidateOnFocus: true, dedupingInterval: 5_000 },
   );
 
-  return { balance: data ?? null, error, isLoading, mutate };
+  return { balance: data?.energy ?? null, error, isLoading, mutate };
 }
 
 /**

@@ -5,6 +5,7 @@ import { Compass, Layers, User, Zap } from "lucide-react"
 import { memo } from "react"
 import { useAuth } from "@/lib/telegram/auth"
 import { useTranslation } from "@/lib/i18n"
+import { dailyEnergyLimit } from '@/lib/energy'
 
 // ============================================================================
 // SHARED CONSTANTS
@@ -98,7 +99,9 @@ export const BottomNav = memo(function BottomNav({ active }: { active: NavKey })
 export const EnergyPill = memo(function EnergyPill({ current, max }: { current?: number; max?: number }) {
   const { user } = useAuth()
   const isPlusUser = user?.isPlus ?? false
-  const dailyMax = max ?? (isPlusUser ? 50 : 10)
+  // 50 was wrong — the backend grants 20 to Plus users, so a subscriber's
+  // floor here was 30 and the pill could never reach zero.
+  const dailyMax = max ?? dailyEnergyLimit(isPlusUser)
   const dailyUsed = user?.dailyEnergyUsed ?? 0
   const dailyRemaining = current ?? Math.max(0, dailyMax - dailyUsed)
   const bonus = user?.bonusEnergy ?? 0
