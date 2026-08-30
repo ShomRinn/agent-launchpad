@@ -6,7 +6,7 @@ services:
     ports:
       # Loopback only. Put a TLS terminator (tunnel, nginx, your platform's
       # load balancer) in front rather than publishing the API on 0.0.0.0.
-      - '127.0.0.1:3001:3001'
+      - '127.0.0.1:${API_PORT:-3001}:3001'
     env_file:
       - .env
     environment:
@@ -36,7 +36,7 @@ services:
     ports:
       # Loopback only — the API reaches this over app-network. Published on
       # 0.0.0.0 with postgres/postgres, this was reachable from the whole LAN.
-      - '127.0.0.1:5432:5432'
+      - '127.0.0.1:${POSTGRES_PORT:-5432}:5432'
     environment:
       - POSTGRES_USER=postgres
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in backend/.env}
@@ -55,7 +55,7 @@ services:
   redis:
     image: redis:7-alpine
     ports:
-      - '127.0.0.1:6379:6379'
+      - '127.0.0.1:${REDIS_PORT:-6379}:6379'
     volumes:
       - redis-data:/data
     command: >
@@ -81,7 +81,7 @@ services:
       dockerfile: Dockerfile
       target: builder
     ports:
-      - '127.0.0.1:5555:5555'
+      - '127.0.0.1:${PRISMA_STUDIO_PORT:-5555}:5555'
     environment:
       - DATABASE_URL=postgresql://postgres:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in backend/.env}@postgres:5432/agent_launchpad?schema=public
     command: npx prisma studio --port 5555 --hostname 0.0.0.0

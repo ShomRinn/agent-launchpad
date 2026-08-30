@@ -35,7 +35,10 @@ export default defineConfig({
   },
   test: {
     environment: 'node',
-    include: ['tests/**/*.test.ts'],
+    include: ['tests/unit/**/*.test.ts'],
+    // Integration specs need real Postgres and real Redis and have their own
+    // config; the ioredis alias below would silently break them.
+    exclude: ['tests/integration/**'],
     setupFiles: ['tests/setup.ts'],
     restoreMocks: true,
     // `src/config/env.ts` calls process.exit(1) on a failed parse, which would

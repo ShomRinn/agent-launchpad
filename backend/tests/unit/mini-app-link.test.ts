@@ -26,6 +26,29 @@ describe('startapp payload', () => {
     }
   });
 
+  it.each([
+    '/catalog/a',
+    '/catalog/ab',
+    '/catalog/abc',
+    '/catalog/abcd',
+    '/catalog/abcde',
+    '/catalog/abcdef',
+    '/catalog/abcdefg',
+  ])('round-trips %s — covers every base64 padding remainder', (path) => {
+    // The frontend mirrors this decoder in components/start-param-router.tsx
+    // using atob(), which is stricter about padding than Buffer. Lengths
+    // hitting each remainder mod 4 are the cases that break a hand-rolled pad.
+    expect(decodeStartApp(encodeStartApp(path))).toBe(path);
+  });
+
+  it('round-trips a path with non-ASCII characters', () => {
+    expect(decodeStartApp(encodeStartApp('/catalog/ünïcode?q=привет'))).toBe('/catalog/ünïcode?q=привет');
+  });
+
+  it('rejects a protocol-relative payload that would navigate off-app', () => {
+    expect(decodeStartApp(encodeStartApp('//evil.example'))).toBeNull();
+  });
+
   it('stays inside the character set Telegram accepts for startapp', () => {
     // Telegram: 1-512 chars of A-Z a-z 0-9 _ -
     const encoded = encodeStartApp('/catalog/clx0000000000000000000000?buy=energy');

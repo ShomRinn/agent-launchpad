@@ -53,9 +53,10 @@ router.post(
         ipAddress: (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() || req.ip,
       };
 
-      const result = await authService.loginWithTelegram(initData, deviceInfo, {
-        maxAgeSeconds: 86400, // 24 hours
-      });
+      // No maxAgeSeconds override — the service default (1 hour) applies.
+      // This used to pass 86400, which silently overrode it and left a
+      // captured initData string replayable for a full day.
+      const result = await authService.loginWithTelegram(initData, deviceInfo);
 
       logger.info(
         { userId: result.user.id, isNewUser: result.isNewUser },

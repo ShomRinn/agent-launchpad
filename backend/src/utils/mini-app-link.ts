@@ -38,7 +38,10 @@ export function decodeStartApp(param: string): string | null {
   if (!/^[A-Za-z0-9_-]+$/.test(param)) return null;
   try {
     const decoded = Buffer.from(param, 'base64url').toString('utf8');
-    return decoded.startsWith('/') ? decoded : null;
+    // Same-origin paths only. `//host` is protocol-relative — a browser treats
+    // it as an absolute URL, so it must be rejected alongside `https://host`.
+    // components/start-param-router.tsx applies the identical rule.
+    return decoded.startsWith('/') && !decoded.startsWith('//') ? decoded : null;
   } catch {
     return null;
   }

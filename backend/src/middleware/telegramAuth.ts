@@ -108,8 +108,11 @@ export async function authenticateTelegram(req: Request, res: Response, next: Ne
     return;
   }
 
+  // 1 hour, matching the login path. This is currently mounted on no routes,
+  // but a 24-hour replay window sitting in a middleware called
+  // `authenticateTelegram` is a trap for whoever wires it up next.
   const { valid, data, error } = await validateAndParseInitData(initData, {
-    maxAgeSeconds: 86400, // 24 hours for development flexibility
+    maxAgeSeconds: 3600,
   });
 
   if (!valid || !data?.user) {
