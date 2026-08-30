@@ -739,30 +739,49 @@ class PaymentService {
       return;
     }
 
-    // Upsert the transaction (may already exist as PENDING)
-    await prisma.starTransaction.upsert({
-      where: { telegramPaymentId: chargeId },
-      create: {
-        userId,
-        telegramPaymentId: chargeId,
-        invoicePayload: payment.invoice_payload,
-        type: 'ENERGY_PURCHASE',
-        status: 'COMPLETED',
-        starsAmount: payment.total_amount,
-        energyAmount: product.energyAmount,
-        ...(characterId ? { characterId } : {}),
-        completedAt: new Date(),
-      },
-      update: {
-        telegramPaymentId: chargeId,
-        status: 'COMPLETED',
-        completedAt: new Date(),
-      },
+    // Mark the payment COMPLETED and credit the energy in ONE transaction.
+    //
+    // These used to be separate statements, and the credit went through
+    // energyService.addBonusEnergy, which swallows every error and returns
+    // { success: false } — a return the caller ignored. A transient failure
+    // therefore left a COMPLETED transaction, no energy, and an "energy added"
+    // confirmation sent to the user. The webhook had already 200'd so Telegram
+    // never redelivered, and the duplicate guard skipped any manual replay.
+    //
+    // Either both land or neither does, and a failure propagates so the
+    // confirmation below is never reached.
+    await prisma.$transaction(async (tx) => {
+      await tx.starTransaction.upsert({
+        where: { telegramPaymentId: chargeId },
+        create: {
+          userId,
+          telegramPaymentId: chargeId,
+          invoicePayload: payment.invoice_payload,
+          type: 'ENERGY_PURCHASE',
+          status: 'COMPLETED',
+          starsAmount: payment.total_amount,
+          energyAmount: product.energyAmount,
+          ...(characterId ? { characterId } : {}),
+          completedAt: new Date(),
+        },
+        update: {
+          telegramPaymentId: chargeId,
+          status: 'COMPLETED',
+          completedAt: new Date(),
+        },
+      });
+
+      // Energy is a single global pool — credit the user, regardless of which
+      // character page the purchase came from.
+      await tx.user.update({
+        where: { id: userId },
+        data: { bonusEnergy: { increment: product.energyAmount } },
+      });
     });
 
-    // Energy is a single global pool — credit the user, regardless of which
-    // character page the purchase came from.
-    await energyService.addBonusEnergy(userId, product.energyAmount);
+    // Cache invalidation happens after commit: doing it inside the transaction
+    // could publish a balance that then rolls back.
+    await energyService.invalidateUserEnergy(userId);
 
     if (characterId) {
       // Note: character.totalRevenue is now incremented per consumed-⚡ via
@@ -862,14 +881,14 @@ class PaymentService {
       return;
     }
 
-    await prisma.starTransaction.upsert({
+    const subscriptionTransaction = {
       where: { telegramPaymentId: chargeId },
       create: {
         userId,
         telegramPaymentId: chargeId,
         invoicePayload: payment.invoice_payload,
-        type: 'PLUS_SUBSCRIPTION',
-        status: 'COMPLETED',
+        type: 'PLUS_SUBSCRIPTION' as const,
+        status: 'COMPLETED' as const,
         starsAmount: payment.total_amount,
         energyAmount: tier.energyAmount,
         completedAt: new Date(),
@@ -882,7 +901,7 @@ class PaymentService {
       },
       update: {
         telegramPaymentId: chargeId,
-        status: 'COMPLETED',
+        status: 'COMPLETED' as const,
         energyAmount: tier.energyAmount,
         completedAt: new Date(),
         metadata: {
@@ -892,17 +911,25 @@ class PaymentService {
           expiresAt: expiresAt.toISOString(),
         },
       },
+    };
+
+    // Mark COMPLETED, activate/extend the subscription and grant the monthly
+    // energy in ONE transaction — same reasoning as the energy path above: a
+    // partial apply left a paid-for subscription with no energy, or energy
+    // with no Plus, and the user was told it all worked.
+    await prisma.$transaction(async (tx) => {
+      await tx.starTransaction.upsert(subscriptionTransaction);
+      await tx.user.update({
+        where: { id: userId },
+        data: {
+          isPlus: true,
+          plusExpiresAt: expiresAt,
+          bonusEnergy: { increment: tier.energyAmount },
+        },
+      });
     });
 
-    // Activate / extend subscription + grant monthly energy.
-    await prisma.user.update({
-      where: { id: userId },
-      data: {
-        isPlus: true,
-        plusExpiresAt: expiresAt,
-      },
-    });
-    await energyService.addBonusEnergy(userId, tier.energyAmount);
+    await energyService.invalidateUserEnergy(userId);
 
     analyticsService
       .trackPaymentEvent('platform', userId, 'subscription', payment.total_amount)

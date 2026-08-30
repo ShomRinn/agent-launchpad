@@ -2,6 +2,9 @@ import { afterAll, beforeAll, beforeEach } from 'vitest';
 import { prisma } from '../../src/utils/db.js';
 import { redis } from '../../src/utils/redis.js';
 import { httpFake } from '../fakes/http.js';
+// Importing the app applies its BigInt JSON patch (Prisma returns BigInt for
+// telegramId, and outbound Telegram payloads are JSON.stringify'd).
+import '../../src/app.js';
 
 /**
  * Tables cleared between tests, children before parents. Truncate with CASCADE

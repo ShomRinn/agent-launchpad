@@ -458,6 +458,14 @@ class EnergyService {
   /**
    * Invalidate energy cache
    */
+  /**
+   * Drop every cached balance for a user. Call after committing a credit — not
+   * inside the transaction, or a rolled-back balance can be published.
+   */
+  async invalidateUserEnergy(userId: string): Promise<void> {
+    await energyCache.invalidateUserEnergy(userId);
+  }
+
   private async invalidateCache(userId: string, characterId: string): Promise<void> {
     await energyCache.invalidateUserEnergy(userId);
     await energyCache.invalidateCharacterEnergy(userId, characterId);

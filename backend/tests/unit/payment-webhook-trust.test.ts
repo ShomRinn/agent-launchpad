@@ -22,25 +22,28 @@ function successfulPayment(overrides: Partial<TgSuccessfulPayment> = {}): TgSucc
   } as TgSuccessfulPayment;
 }
 
+/**
+ * The credit is now a single `prisma.$transaction` (see B2), so these specs
+ * assert on whether that transaction is entered at all. Whether its contents
+ * commit atomically is covered against a real database in
+ * tests/integration/payment-atomicity.test.ts.
+ */
 function installSpies() {
   vi.spyOn(prisma.starTransaction, 'findUnique').mockResolvedValue(null as never);
   vi.spyOn(prisma.starTransaction, 'findFirst').mockResolvedValue(null as never);
   vi.spyOn(userService, 'getUserByTelegramId').mockResolvedValue(USER as never);
   vi.spyOn(prisma.character, 'update').mockResolvedValue({} as never);
+  vi.spyOn(energyService, 'invalidateUserEnergy').mockResolvedValue(undefined as never);
 
   return {
-    upsert: vi.spyOn(prisma.starTransaction, 'upsert').mockResolvedValue({} as never),
-    addBonusEnergy: vi
-      .spyOn(energyService, 'addBonusEnergy')
-      .mockResolvedValue({ success: true } as never),
+    credit: vi.spyOn(prisma, '$transaction').mockResolvedValue(undefined as never),
   };
 }
 
-let upsert: ReturnType<typeof installSpies>['upsert'];
-let addBonusEnergy: ReturnType<typeof installSpies>['addBonusEnergy'];
+let credit: ReturnType<typeof installSpies>['credit'];
 
 beforeEach(() => {
-  ({ upsert, addBonusEnergy } = installSpies());
+  ({ credit } = installSpies());
 });
 
 /**
@@ -56,8 +59,7 @@ describe('handleSuccessfulPayment — amount and currency', () => {
   it('credits a payment that matches the product price', async () => {
     await paymentService.handleSuccessfulPayment(TELEGRAM_USER_ID, successfulPayment());
 
-    expect(upsert).toHaveBeenCalled();
-    expect(addBonusEnergy).toHaveBeenCalledWith(USER.id, LARGE_PACK.energyAmount);
+    expect(credit).toHaveBeenCalledTimes(1);
   });
 
   it('refuses a payment in a currency other than Stars', async () => {
@@ -66,8 +68,7 @@ describe('handleSuccessfulPayment — amount and currency', () => {
       successfulPayment({ currency: 'USD' })
     );
 
-    expect(upsert).not.toHaveBeenCalled();
-    expect(addBonusEnergy).not.toHaveBeenCalled();
+    expect(credit).not.toHaveBeenCalled();
   });
 
   it('refuses to mint 3,500 energy for 1 Star', async () => {
@@ -76,8 +77,7 @@ describe('handleSuccessfulPayment — amount and currency', () => {
       successfulPayment({ total_amount: 1 })
     );
 
-    expect(upsert).not.toHaveBeenCalled();
-    expect(addBonusEnergy).not.toHaveBeenCalled();
+    expect(credit).not.toHaveBeenCalled();
   });
 
   it('refuses an amount that overshoots the product price', async () => {
@@ -86,7 +86,7 @@ describe('handleSuccessfulPayment — amount and currency', () => {
       successfulPayment({ total_amount: LARGE_PACK.starsPrice + 1 })
     );
 
-    expect(addBonusEnergy).not.toHaveBeenCalled();
+    expect(credit).not.toHaveBeenCalled();
   });
 
   it('refuses a payload naming a product that does not exist', async () => {
@@ -95,8 +95,7 @@ describe('handleSuccessfulPayment — amount and currency', () => {
       successfulPayment({ invoice_payload: 'energy:productId=energy_infinite' })
     );
 
-    expect(upsert).not.toHaveBeenCalled();
-    expect(addBonusEnergy).not.toHaveBeenCalled();
+    expect(credit).not.toHaveBeenCalled();
   });
 
   it('still skips a charge id it has already completed', async () => {
@@ -106,8 +105,7 @@ describe('handleSuccessfulPayment — amount and currency', () => {
 
     await paymentService.handleSuccessfulPayment(TELEGRAM_USER_ID, successfulPayment());
 
-    expect(upsert).not.toHaveBeenCalled();
-    expect(addBonusEnergy).not.toHaveBeenCalled();
+    expect(credit).not.toHaveBeenCalled();
   });
 });
 
@@ -121,6 +119,6 @@ describe('handleSuccessfulPayment — subscriptions', () => {
       })
     );
 
-    expect(upsert).not.toHaveBeenCalled();
+    expect(credit).not.toHaveBeenCalled();
   });
 });
