@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { createApp } from '../../src/app.js';
 import { prisma } from '../../src/utils/db.js';
 import { authHeader, makeUser } from './helpers.js';
+import { sessionService } from '../../src/services/cache/session.service.js';
+import { userService } from '../../src/services/user.service.js';
 
 const app = createApp();
 const API = '/api/v1';
@@ -70,5 +72,56 @@ describe('banning through the users tab', () => {
 
     expect(res.status).toBe(200);
     expect((await prisma.user.findUniqueOrThrow({ where: { id: victim.id } })).isBanned).toBe(false);
+  });
+
+  it("drops the banned user's live sessions", async () => {
+    const operator = await makeUser({ telegramId: ADMIN_TELEGRAM_ID });
+    const victim = await makeUser();
+
+    // A real session, minted the way login mints one.
+    const victimAuth = await authHeader(victim);
+    const sessionToken = JSON.parse(
+      Buffer.from(victimAuth.split(' ')[1]!.split('.')[1]!, 'base64').toString(),
+    ).sessionId as string;
+    expect(await sessionService.getSession(sessionToken)).not.toBeNull();
+
+    await request(app)
+      .post(`${API}/admin/users/${victim.id}/ban`)
+      .set('Authorization', await authHeader(operator))
+      .send({ reason: 'spam' });
+
+    expect(await sessionService.getSession(sessionToken)).toBeNull();
+  });
+
+  it('is visible to the cached reader the bot uses', async () => {
+    const operator = await makeUser({ telegramId: ADMIN_TELEGRAM_ID });
+    const victim = await makeUser();
+
+    // Prime the Redis-backed lookup the bot resolves users through.
+    const primed = await userService.getUserByTelegramId(victim.telegramId);
+    expect(primed?.isBanned).toBe(false);
+
+    await request(app)
+      .post(`${API}/admin/users/${victim.id}/ban`)
+      .set('Authorization', await authHeader(operator))
+      .send({ reason: 'spam' });
+
+    // Without the cache drop this reads the stale row for the whole TTL, and
+    // any check the bot makes against it passes the banned user through.
+    expect((await userService.getUserByTelegramId(victim.telegramId))?.isBanned).toBe(true);
+  });
+
+  it('lets the user back in through the cache on unban', async () => {
+    const operator = await makeUser({ telegramId: ADMIN_TELEGRAM_ID });
+    const victim = await makeUser({ isBanned: true });
+
+    expect((await userService.getUserByTelegramId(victim.telegramId))?.isBanned).toBe(true);
+
+    await request(app)
+      .post(`${API}/admin/users/${victim.id}/unban`)
+      .set('Authorization', await authHeader(operator))
+      .send();
+
+    expect((await userService.getUserByTelegramId(victim.telegramId))?.isBanned).toBe(false);
   });
 });

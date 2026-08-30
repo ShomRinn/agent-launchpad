@@ -515,6 +515,25 @@ class UserService {
   }
 
   /**
+   * Drop everything that lets a user keep acting: their live sessions and the
+   * cached copy of their row.
+   *
+   * Split out of banUser because the admin console writes the ban itself — the
+   * report-resolution path bans inside the transaction that closes the report,
+   * and that atomicity is the point of it. Those callers still need these two
+   * effects, and there should be one implementation of them rather than three.
+   *
+   * The cached row is the load-bearing half: the bot resolves users through
+   * getUserByTelegramId, which is Redis-backed, so a ban written straight to
+   * Prisma stays invisible to the bot for the whole TTL.
+   */
+  async revokeAccess(userId: string): Promise<void> {
+    const { sessionService } = await import('./cache/session.service.js');
+    await sessionService.invalidateAllUserSessions(userId);
+    await this.invalidateUserCache(userId);
+  }
+
+  /**
    * Ban a user
    */
   async banUser(userId: string, reason: string): Promise<User> {
@@ -526,11 +545,7 @@ class UserService {
       },
     });
 
-    // Invalidate all sessions
-    const { sessionService } = await import('./cache/session.service.js');
-    await sessionService.invalidateAllUserSessions(userId);
-
-    await this.invalidateUserCache(userId);
+    await this.revokeAccess(userId);
 
     logger.warn({ userId, reason }, 'User banned');
 

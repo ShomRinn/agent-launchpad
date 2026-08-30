@@ -6,6 +6,7 @@ import { authenticateJwt, isAdminTelegramId, requireAdmin } from '../../middlewa
 import { validate } from '../../middleware/validate.js';
 import { analyticsService } from '../../services/analytics.service.js';
 import { botRunner } from '../../services/bot-runner.service.js';
+import { userService } from '../../services/user.service.js';
 import { createChildLogger } from '../../utils/logger.js';
 import { parseLimit, parsePage } from '../../utils/pagination.js';
 
@@ -178,6 +179,11 @@ router.post('/users/:id/ban', validate(reasonBody), async (req: Request<{ id: st
       select: { id: true, username: true, isBanned: true },
     });
 
+    // Writing the flag is not the ban. Live sessions keep working and the bot
+    // reads users through a Redis-cached lookup, so without this the account
+    // carries on for the cache TTL.
+    await userService.revokeAccess(req.params.id);
+
     await prisma.auditLog.create({
       data: {
         userId: req.user!.id,
@@ -205,6 +211,10 @@ router.post('/users/:id/unban', async (req: Request<{ id: string }>, res: Respon
       data: { isBanned: false, banReason: null },
       select: { id: true, username: true, isBanned: true },
     });
+
+    // Same reason as the ban: the cached row still says banned otherwise, and
+    // the user would stay locked out of the bot for the rest of the TTL.
+    await userService.revokeAccess(req.params.id);
 
     await prisma.auditLog.create({
       data: {
@@ -552,6 +562,14 @@ router.post('/reports/:id/resolve', validate(resolveReportBody), async (req: Req
 
       return updated;
     });
+
+    // After the commit, not inside it: revokeAccess writes to Redis, which no
+    // database transaction can roll back. The ban itself stays in the
+    // transaction with the report closure, which is the invariant this
+    // endpoint exists to hold.
+    if (resolution === 'USER_BANNED') {
+      await userService.revokeAccess(report.character.creatorId);
+    }
 
     sendSuccess(res, resolved);
   } catch (error) {
