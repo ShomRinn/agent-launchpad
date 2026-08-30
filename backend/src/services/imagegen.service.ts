@@ -1,6 +1,7 @@
 import { env } from '../config/index.js';
 import { createChildLogger } from '../utils/logger.js';
 import { uploadFile, generateKey } from '../utils/storage.js';
+import { checkImagePrompt, logRefusal } from './content-safety.js';
 
 const logger = createChildLogger('imagegen-service');
 
@@ -191,6 +192,16 @@ class ImageGenService {
       throw new ImageGenError('Replicate is not configured (set REPLICATE_API_TOKEN)');
     }
 
+    // Last line of defence before a prompt reaches an image model. The scene
+    // prompt is LLM-synthesised from user text by a deliberately uncensored
+    // model, so this is checked here rather than trusting anything upstream.
+    const verdict = checkImagePrompt(request.scenePrompt);
+    if (!verdict.allowed) {
+      logRefusal({ characterId: request.characterId, isAdult: request.isAdult }, verdict);
+      // Not retryable — a retry would re-submit the same refused prompt.
+      throw new ImageGenError('Prompt refused by content policy', false);
+    }
+
     const startTime = Date.now();
     const model = request.isAdult ? env.IMAGE_GEN_MODEL_NSFW : env.IMAGE_GEN_MODEL;
     const modelInput = this.buildModelInput(model, request);
@@ -322,7 +333,9 @@ class ImageGenService {
         enable_canny_controlnet: false,
         enable_depth_controlnet: false,
         enhance_nonface_region: true,
-        disable_safety_checker: true,
+        // Opt-in, not unconditional. This is the branch adult characters route
+        // to, so it was the one place with no provider-side check at all.
+        disable_safety_checker: env.DISABLE_IMAGE_SAFETY_CHECKER,
         output_format: 'webp',
         output_quality: 95,
       };

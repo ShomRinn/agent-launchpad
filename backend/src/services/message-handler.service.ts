@@ -18,6 +18,7 @@ import {
 } from '../utils/telegram-bot.js';
 import { energyService } from './energy.service.js';
 import { revenueService } from './revenue.service.js';
+import { checkImagePrompt, logRefusal } from './content-safety.js';
 import { userService } from './user.service.js';
 import { llmService } from './llm.service.js';
 import { ttsService, TTSError } from './tts.service.js';
@@ -1523,6 +1524,15 @@ class MessageHandlerService {
     character: CharacterContext,
     userIntent: string,
   ): Promise<string> {
+    // Refuse before spending an LLM call on it. The synthesised scene prompt
+    // is checked again in imagegen.service — the model rewrites its input, so
+    // checking only one of the two leaves the other as the way through.
+    const intentVerdict = checkImagePrompt(userIntent);
+    if (!intentVerdict.allowed) {
+      logRefusal({ characterId: character.characterId, stage: 'user-intent' }, intentVerdict);
+      throw new ImageGenError('Prompt refused by content policy', false);
+    }
+
     const description = character.description?.slice(0, 800) ?? '';
     const tags = character.personalityTags?.slice(0, 8).join(', ') ?? '';
     const tagline = character.tagline ?? '';
