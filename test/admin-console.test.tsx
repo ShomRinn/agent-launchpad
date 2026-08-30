@@ -65,6 +65,27 @@ function openTab(name: 'Reports' | 'Queue' | 'Users') {
   fireEvent.click(screen.getByRole('button', { name: name.toLowerCase() }));
 }
 
+function pendingReport(over: Record<string, unknown> = {}) {
+  return {
+    id: 'rep_1',
+    reason: 'impersonation',
+    detail: 'claims to be a real person',
+    status: 'PENDING',
+    resolution: null,
+    resolutionNote: null,
+    createdAt: '2026-08-30T00:00:00.000Z',
+    resolvedAt: null,
+    character: {
+      id: 'char_1',
+      name: 'Aria',
+      status: 'PUBLISHED',
+      creator: { id: 'user_1', username: 'spammer' as string | null, firstName: 'Sam' },
+    },
+    reporter: { id: 'user_2', username: 'reporter' },
+    ...over,
+  };
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   auth.user = { isAdmin: true };
@@ -142,5 +163,36 @@ describe('a failed load is not an empty queue', () => {
 
     expect(screen.getByText('Nothing waiting.')).toBeTruthy();
     expect(screen.queryByText(/Couldn't load this/)).toBeNull();
+  });
+});
+
+describe('the report card names what it acts on', () => {
+  it('names the account the ban control will ban', async () => {
+    hooks.reports = { reports: [pendingReport()], isLoading: false, error: undefined, refresh: vi.fn() };
+
+    await renderConsole();
+
+    // Four identically sized buttons, one of which is terminal for a person.
+    expect(screen.getByRole('button', { name: 'Ban @spammer' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Ban user' })).toBeNull();
+  });
+
+  it('shows the creator on the card, not only the reporter', async () => {
+    hooks.reports = { reports: [pendingReport()], isLoading: false, error: undefined, refresh: vi.fn() };
+
+    await renderConsole();
+
+    expect(screen.getByText('by @spammer')).toBeTruthy();
+    expect(screen.getByText(/reported by @reporter/)).toBeTruthy();
+  });
+
+  it('falls back to a first name when the creator has no username', async () => {
+    const r = pendingReport();
+    r.character.creator = { id: 'user_1', username: null, firstName: 'Sam' };
+    hooks.reports = { reports: [r], isLoading: false, error: undefined, refresh: vi.fn() };
+
+    await renderConsole();
+
+    expect(screen.getByRole('button', { name: 'Ban Sam' })).toBeTruthy();
   });
 });

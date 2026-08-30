@@ -30,6 +30,11 @@ const RESOLUTIONS: { value: ReportResolution; label: string }[] = [
   { value: "USER_BANNED", label: "Ban user" },
 ]
 
+/** What to call an account on screen. */
+function handleOf(creator: { username: string | null; firstName: string }): string {
+  return creator.username ? `@${creator.username}` : creator.firstName
+}
+
 function Stat({
   label,
   value,
@@ -188,9 +193,12 @@ export default function AdminPage() {
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <p className="text-sm font-medium truncate">{r.character.name}</p>
+                    <p className="text-[11px] text-muted-foreground truncate">
+                      by {handleOf(r.character.creator)}
+                    </p>
                     <p className="text-[11px] text-muted-foreground">
                       {r.reason} · {new Date(r.createdAt).toLocaleDateString()}
-                      {r.reporter.username ? ` · @${r.reporter.username}` : ""}
+                      {r.reporter.username ? ` · reported by @${r.reporter.username}` : ""}
                     </p>
                   </div>
                   <span className="text-[10px] px-1.5 py-0.5 rounded bg-muted text-muted-foreground shrink-0">
@@ -218,16 +226,30 @@ export default function AdminPage() {
                       className="w-full bg-muted rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-primary"
                     />
                     <div className="grid grid-cols-2 gap-1.5">
-                      {RESOLUTIONS.map((res) => (
-                        <button
-                          key={res.value}
-                          disabled={actions.pending === r.id}
-                          onClick={() => act(actions.resolveReport(r.id, res.value, note[r.id]))}
-                          className="text-[11px] py-1.5 rounded-lg bg-muted hover:bg-muted/70 disabled:opacity-50"
-                        >
-                          {actions.pending === r.id ? <Loader2 className="w-3 h-3 animate-spin mx-auto" /> : res.label}
-                        </button>
-                      ))}
+                      {RESOLUTIONS.map((res) => {
+                        // Name the account the ban lands on. Four identically
+                        // sized buttons, one of which is terminal for a person,
+                        // is a misclick waiting to happen.
+                        const label =
+                          res.value === "USER_BANNED"
+                            ? `Ban ${handleOf(r.character.creator)}`
+                            : res.label
+                        return (
+                          <button
+                            key={res.value}
+                            aria-label={label}
+                            disabled={actions.pending === r.id}
+                            onClick={() => act(actions.resolveReport(r.id, res.value, note[r.id]))}
+                            className="text-[11px] py-1.5 rounded-lg bg-muted hover:bg-muted/70 disabled:opacity-50 truncate px-1"
+                          >
+                            {actions.pending === r.id ? (
+                              <Loader2 className="w-3 h-3 animate-spin mx-auto" />
+                            ) : (
+                              label
+                            )}
+                          </button>
+                        )
+                      })}
                     </div>
                   </>
                 )}

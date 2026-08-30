@@ -38,7 +38,12 @@ export interface AdminReport {
   resolutionNote: string | null
   createdAt: string
   resolvedAt: string | null
-  character: { id: string; name: string; status: string }
+  character: {
+    id: string
+    name: string
+    status: string
+    creator: { id: string; username: string | null; firstName: string }
+  }
   reporter: { id: string; username: string | null }
 }
 

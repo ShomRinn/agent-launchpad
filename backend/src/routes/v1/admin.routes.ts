@@ -411,7 +411,17 @@ router.get('/reports', async (req: Request, res: Response) => {
         skip: (page - 1) * limit,
         take: limit,
         include: {
-          character: { select: { id: true, name: true, status: true } },
+          character: {
+            select: {
+              id: true,
+              name: true,
+              status: true,
+              // The USER_BANNED resolution bans this account, so the card the
+              // button sits on has to name it. The queue card has shown its
+              // owner from the start; the report card never did.
+              creator: { select: { id: true, username: true, firstName: true } },
+            },
+          },
           reporter: { select: { id: true, username: true } },
         },
       }),

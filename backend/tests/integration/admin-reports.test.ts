@@ -122,6 +122,26 @@ describe('admin reports', () => {
     expect(res.status).toBe(400);
   });
 
+  it('names the creator the ban button would hit', async () => {
+    const auth = await admin();
+    const reporter = await makeUser();
+    const creator = await makeUser();
+    const character = await makeCharacter(creator);
+    await fileReport(reporter.id, character.id, 'impersonation');
+
+    const res = await request(app)
+      .get(`${API}/admin/reports?status=pending`)
+      .set('Authorization', auth);
+
+    expect(res.status).toBe(200);
+    const listed = (res.body.data.reports as Array<{ character: { id: string; creator?: { username: string | null } } }>)
+      .find((r) => r.character.id === character.id);
+
+    // The USER_BANNED resolution bans the character's creator, so the payload
+    // the card renders from has to carry them.
+    expect(listed?.character.creator?.username).toBe(creator.username);
+  });
+
   it('rejects an over-long ban reason', async () => {
     const auth = await admin();
     const target = await makeUser();
