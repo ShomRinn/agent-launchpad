@@ -933,13 +933,22 @@ class PaymentService {
   // ========================================================================
 
   /**
-   * Mark old PENDING transactions as FAILED so they don't accumulate.
+   * Mark old PENDING invoices as FAILED so they don't accumulate.
+   *
+   * Scoped to purchase types on purpose. CREATOR_PAYOUT rows share this model
+   * and are legitimately PENDING for as long as a payout takes to settle —
+   * far longer than an invoice TTL. Without the type guard this swept them
+   * into FAILED, which re-opened the creator's balance for a second
+   * withdrawal and disarmed the duplicate guard in revenue.service. It runs
+   * from GET /payments/transactions too, so a creator only had to look at
+   * their own history to trigger it.
    */
   async expireStalePendingTransactions(userId: string): Promise<void> {
     const cutoff = new Date(Date.now() - PaymentService.INVOICE_TTL_MS);
     const { count } = await prisma.starTransaction.updateMany({
       where: {
         userId,
+        type: { in: ['ENERGY_PURCHASE', 'PLUS_SUBSCRIPTION'] },
         status: 'PENDING',
         createdAt: { lt: cutoff },
       },
