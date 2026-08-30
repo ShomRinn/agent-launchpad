@@ -1,7 +1,9 @@
 import { Router, type IRouter, type Request, type Response } from 'express';
+import { z } from 'zod';
 import { prisma } from '../../utils/db.js';
 import { sendSuccess, sendError, ErrorCodes } from '../../utils/response.js';
 import { authenticateJwt, requireAdmin } from '../../middleware/telegramAuth.js';
+import { validate } from '../../middleware/validate.js';
 import { analyticsService } from '../../services/analytics.service.js';
 import { botRunner } from '../../services/bot-runner.service.js';
 import { createChildLogger } from '../../utils/logger.js';
@@ -13,6 +15,33 @@ const router: IRouter = Router();
 // ============================================================================
 // MIDDLEWARE
 // ============================================================================
+
+// ============================================================================
+// VALIDATION SCHEMAS
+// ============================================================================
+//
+// Every admin route took free-form input. These are privileged actions — ban,
+// suspend, feature, resolve — so an unvalidated body reached Prisma and the
+// audit log verbatim.
+
+const reasonBody = {
+  body: z.object({
+    reason: z.string().trim().min(1).max(500).optional(),
+  }),
+};
+
+const featureBody = {
+  body: z.object({
+    featured: z.boolean().optional(),
+  }),
+};
+
+const resolveReportBody = {
+  body: z.object({
+    action: z.enum(['DISMISSED', 'CONTENT_REMOVED', 'USER_BANNED', 'CHARACTER_SUSPENDED']).optional(),
+    note: z.string().trim().max(1000).optional(),
+  }),
+};
 
 router.use(authenticateJwt, requireAdmin);
 
@@ -33,7 +62,7 @@ router.get('/stats', async (_req: Request, res: Response) => {
 
     const [pendingReviews, totalReports] = await Promise.all([
       prisma.character.count({ where: { status: 'IN_REVIEW' } }),
-      prisma.auditLog.count({ where: { action: 'REPORT' } }),
+      prisma.report.count({ where: { status: 'PENDING' } }),
     ]);
 
     sendSuccess(res, { ...stats, bots: runnerStats, pendingReviews, totalReports });
@@ -111,7 +140,7 @@ router.get('/users', async (req: Request, res: Response) => {
 /**
  * POST /api/v1/admin/users/:id/ban
  */
-router.post('/users/:id/ban', async (req: Request<{ id: string }>, res: Response) => {
+router.post('/users/:id/ban', validate(reasonBody), async (req: Request<{ id: string }>, res: Response) => {
   try {
     const { reason } = req.body ?? {};
 
@@ -230,7 +259,7 @@ router.post('/characters/:id/approve', async (req: Request<{ id: string }>, res:
 /**
  * POST /api/v1/admin/characters/:id/reject
  */
-router.post('/characters/:id/reject', async (req: Request<{ id: string }>, res: Response) => {
+router.post('/characters/:id/reject', validate(reasonBody), async (req: Request<{ id: string }>, res: Response) => {
   try {
     const { reason } = req.body ?? {};
 
@@ -261,7 +290,7 @@ router.post('/characters/:id/reject', async (req: Request<{ id: string }>, res: 
  * POST /api/v1/admin/characters/:id/feature
  * Toggle featured status (not a DB field yet — uses system config).
  */
-router.post('/characters/:id/feature', async (req: Request<{ id: string }>, res: Response) => {
+router.post('/characters/:id/feature', validate(featureBody), async (req: Request<{ id: string }>, res: Response) => {
   try {
     const characterId = req.params.id;
     const featured = req.body.featured !== false;
@@ -300,7 +329,7 @@ router.post('/characters/:id/feature', async (req: Request<{ id: string }>, res:
  * POST /api/v1/admin/characters/:id/suspend
  * Suspend a character (for legal/fraud cases).
  */
-router.post('/characters/:id/suspend', async (req: Request<{ id: string }>, res: Response) => {
+router.post('/characters/:id/suspend', validate(reasonBody), async (req: Request<{ id: string }>, res: Response) => {
   try {
     const { reason } = req.body ?? {};
 
@@ -341,20 +370,24 @@ router.get('/reports', async (req: Request, res: Response) => {
     const limit = parseLimit(req.query.limit, { def: 20, max: 50 });
     const status = req.query.status as string | undefined;
 
-    const where: Record<string, unknown> = { action: 'REPORT' };
-    if (status === 'pending') {
-      // Reports without a resolution
-      where.newValue = { path: ['resolved'], equals: undefined };
-    }
+    const where = status === 'pending'
+      ? { status: 'PENDING' as const }
+      : status === 'resolved'
+        ? { status: 'RESOLVED' as const }
+        : {};
 
     const [reports, total] = await Promise.all([
-      prisma.auditLog.findMany({
+      prisma.report.findMany({
         where,
         orderBy: { createdAt: 'desc' },
         skip: (page - 1) * limit,
         take: limit,
+        include: {
+          character: { select: { id: true, name: true, status: true } },
+          reporter: { select: { id: true, username: true } },
+        },
       }),
-      prisma.auditLog.count({ where }),
+      prisma.report.count({ where }),
     ]);
 
     sendSuccess(res, {
@@ -371,24 +404,29 @@ router.get('/reports', async (req: Request, res: Response) => {
  * POST /api/v1/admin/reports/:id/resolve
  * Resolve a report.
  */
-router.post('/reports/:id/resolve', async (req: Request<{ id: string }>, res: Response) => {
+router.post('/reports/:id/resolve', validate(resolveReportBody), async (req: Request<{ id: string }>, res: Response) => {
   try {
     const { action, note } = req.body ?? {};
 
-    const report = await prisma.auditLog.update({
-      where: { id: req.params.id },
+    const report = await prisma.report.findUnique({ where: { id: req.params.id } });
+
+    if (!report) {
+      sendError(res, ErrorCodes.NOT_FOUND, 'Report not found', 404);
+      return;
+    }
+
+    const resolved = await prisma.report.update({
+      where: { id: report.id },
       data: {
-        newValue: {
-          resolved: true,
-          resolvedBy: req.user!.id,
-          resolvedAt: new Date().toISOString(),
-          action: action ?? 'dismissed',
-          note,
-        },
+        status: 'RESOLVED',
+        resolution: (action ?? 'DISMISSED') as never,
+        resolutionNote: note ?? null,
+        resolvedById: req.user!.id,
+        resolvedAt: new Date(),
       },
     });
 
-    sendSuccess(res, report);
+    sendSuccess(res, resolved);
   } catch (error) {
     logger.error({ error }, 'Failed to resolve report');
     sendError(res, ErrorCodes.INTERNAL_ERROR, 'Failed to resolve', 500);

@@ -983,26 +983,22 @@ router.post('/:id/report', authenticateJwt, async (req: Request<{ id: string }>,
     }
 
     // Check for duplicate report from same user
-    const existing = await prisma.auditLog.findFirst({
-      where: {
-        userId: req.user!.id,
-        action: 'REPORT',
-        entityType: 'character',
-        entityId: id,
-      },
+    const existing = await prisma.report.findFirst({
+      where: { reporterId: req.user!.id, characterId: id },
     });
     if (existing) {
       sendError(res, ErrorCodes.VALIDATION_ERROR, 'You already reported this character', 400);
       return;
     }
 
-    await prisma.auditLog.create({
+    // Reports live in their own table now, not as AuditLog JSON blobs — see
+    // the Report model for why.
+    await prisma.report.create({
       data: {
-        userId: req.user!.id,
-        action: 'REPORT',
-        entityType: 'character',
-        entityId: id,
-        newValue: { category, description, characterName: character.name },
+        reporterId: req.user!.id,
+        characterId: id,
+        reason: category,
+        ...(description ? { detail: String(description).slice(0, 2000) } : {}),
       },
     });
 

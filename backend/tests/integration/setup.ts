@@ -12,6 +12,7 @@ import '../../src/app.js';
  * table nobody thought about.
  */
 const TABLES = [
+  'reports',
   'creator_earnings',
   'star_transactions',
   'review_votes',

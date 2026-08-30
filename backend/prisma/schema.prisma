@@ -132,6 +132,8 @@ model User {
   @@index([username])
   @@index([isCreator])
   @@index([createdAt])
+  reportsFiled    Report[]  @relation("ReportsFiled")
+  reportsResolved Report[]  @relation("ReportsResolved")
   @@map("users")
 }
 
@@ -216,6 +218,7 @@ model Character {
   @@index([createdAt])
   @@index([publishedAt])
   @@index([genres])
+  reports         Report[]
   @@map("characters")
 }
 
@@ -339,6 +342,56 @@ model CreatorEarning {
   @@index([isPaidOut])
   @@index([periodStart])
   @@map("creator_earnings")
+}
+
+// ============================================================================
+// ABUSE REPORTS
+// ============================================================================
+
+enum ReportStatus {
+  PENDING
+  RESOLVED
+}
+
+enum ReportResolution {
+  DISMISSED
+  CONTENT_REMOVED
+  USER_BANNED
+  CHARACTER_SUSPENDED
+}
+
+/// Abuse reports.
+///
+/// These were previously stuffed into AuditLog rows with action='REPORT' and a
+/// JSON blob. That made "pending" unexpressible — a JSON path filter cannot
+/// distinguish "resolved is false" from "resolved is absent" — and resolving
+/// meant overwriting the blob, which destroyed the report's own content.
+model Report {
+  id             String            @id @default(cuid())
+
+  reporterId     String            @map("reporter_id")
+  reporter       User              @relation("ReportsFiled", fields: [reporterId], references: [id], onDelete: Cascade)
+
+  characterId    String            @map("character_id")
+  character      Character         @relation(fields: [characterId], references: [id], onDelete: Cascade)
+
+  reason         String
+  detail         String?
+
+  status         ReportStatus      @default(PENDING)
+  resolution     ReportResolution?
+  resolutionNote String?           @map("resolution_note")
+
+  resolvedById   String?           @map("resolved_by_id")
+  resolvedBy     User?             @relation("ReportsResolved", fields: [resolvedById], references: [id], onDelete: SetNull)
+  resolvedAt     DateTime?         @map("resolved_at")
+
+  createdAt      DateTime          @default(now()) @map("created_at")
+
+  @@index([status, createdAt])
+  @@index([characterId])
+  @@index([reporterId])
+  @@map("reports")
 }
 
 // ============================================================================
