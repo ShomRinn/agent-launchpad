@@ -720,7 +720,12 @@ router.delete(
         where: { id },
         data: {
           status: CharacterStatus.DELETED,
-          name: `${character.name}__deleted_${id}`.slice(0, 50),
+          // Truncate the NAME, not the whole string: `.slice(0, 50)` on the
+          // joined value dropped the id entirely for names of 41+ chars, so
+          // the unique slot was never freed and deleting a second character
+          // with the same name hit P2002 — surfaced as a 500 by the generic
+          // catch, since nothing in this codebase handles P2002.
+          name: `${character.name.slice(0, 50 - `__deleted_${id}`.length)}__deleted_${id}`,
           botToken: null,
           botId: null,
           botUsername: null,

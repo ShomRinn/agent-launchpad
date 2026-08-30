@@ -465,6 +465,7 @@ class MessageHandlerService {
     // request as the scene prompt — so the photo actually gets generated.
     if (
       !result.isFallback &&
+      character.hasPhoto &&
       !PHOTO_TAG_REGEX.test(result.responseText) &&
       YES_PATTERNS.test(userText.trim()) &&
       imageGenService.isAvailable()
@@ -1263,6 +1264,19 @@ class MessageHandlerService {
       return { handled: false, cleanedText: rawText };
     }
 
+    // PHOTO_PROTOCOL is appended whenever Replicate is configured, not when the
+    // character actually has photos enabled — so a character created with
+    // photos off could still emit a <photo> tag, and the user was charged 15
+    // for a capability their creator never turned on. Strip the tag and carry
+    // on with text.
+    if (!character.hasPhoto) {
+      logger.debug(
+        { characterId: character.characterId },
+        'Photo tag emitted for a character with photos disabled — ignoring',
+      );
+      return { handled: false, cleanedText: rawText.replace(PHOTO_TAG_REGEX, '').trim() };
+    }
+
     const llmInlineScene = match[1]?.trim() ?? '';
     const cleanedText = rawText.replace(PHOTO_TAG_REGEX, '').trim();
 
@@ -1482,7 +1496,11 @@ class MessageHandlerService {
   private detectChatLang(userText: string, character: CharacterContext): string {
     const t = userText || '';
     if (/[а-яё]/i.test(t)) return 'ru';
-    if (/[áéíóúñü¿¡]/i.test(t)) return 'es';
+    // No u-umlaut here: it appears in German and French far more often than in
+    // Spanish (where it is confined to words like "pinguino"), and this branch
+    // is tested first — so every German and French message was detected as
+    // Spanish. The remaining characters are unambiguous Spanish signals.
+    if (/[áéíóúñ¿¡]/i.test(t)) return 'es';
     if (/[äöüß]/i.test(t)) return 'de';
     if (/[àâçéèêëîïôûùüÿœæ]/i.test(t)) return 'fr';
     return (character.languages?.[0] || 'en').toLowerCase();
@@ -1718,7 +1736,10 @@ class MessageHandlerService {
     // - VOICE_PROTOCOL: stops the model from denying that it can "speak" when
     //   the platform will, in fact, synthesize and deliver audio.
     const protocols: string[] = [];
-    if (imageGenService.isAvailable()) protocols.push(PHOTO_PROTOCOL);
+    // Gated on the character's own setting, not just on Replicate being
+    // configured. Attaching the protocol regardless told every character it
+    // could send photos, including ones whose creator turned photos off.
+    if (character.hasPhoto && imageGenService.isAvailable()) protocols.push(PHOTO_PROTOCOL);
     if (character.hasVoice && character.voiceStyle && ttsService.isAvailable()) {
       protocols.push(VOICE_PROTOCOL);
     }
