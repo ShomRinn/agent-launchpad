@@ -5,6 +5,20 @@ import type { CreatorEarning } from '@prisma/client';
 
 const logger = createChildLogger('revenue-service');
 
+/**
+ * Creator payouts are not implemented.
+ *
+ * processWithdrawal has never had a caller and its Fragment transfer is
+ * commented out — it marks the transaction COMPLETED and blanket-flips every
+ * unpaid CreatorEarning row with no amount bound, having moved no Stars. The
+ * Withdraw button was live regardless, so each request minted a PENDING row
+ * that the invoice sweep then destroyed.
+ *
+ * Earnings keep accruing either way. Flip this on with the payout state
+ * machine (REMEDIATION.md D3), not before.
+ */
+const PAYOUTS_ENABLED = false;
+
 // ============================================================================
 // TYPES
 // ============================================================================
@@ -18,6 +32,12 @@ export interface EarningsSummary {
   lastPayout: Date | null;
   /** Minimum Stars required to request a withdrawal — surfaced to disable the UI button. */
   minWithdrawal: number;
+  /**
+   * False until the payout pipeline exists. Earnings keep accruing; they just
+   * cannot be cashed out yet. Surfaced so the UI can say so instead of
+   * offering a button that always errors.
+   */
+  payoutsEnabled: boolean;
 }
 
 export interface CharacterEarnings {
@@ -354,6 +374,7 @@ class RevenueService {
       characterCount,
       lastPayout: lastPayout?.completedAt ?? null,
       minWithdrawal: env.MIN_WITHDRAWAL_STARS,
+      payoutsEnabled: PAYOUTS_ENABLED,
     };
   }
 
@@ -478,6 +499,14 @@ class RevenueService {
     creatorId: string,
     amount?: number,
   ): Promise<WithdrawalRequest> {
+    if (!PAYOUTS_ENABLED) {
+      throw new RevenueError(
+        'Payouts are not open yet. Your earnings keep accruing and nothing is lost.',
+        'PAYOUTS_UNAVAILABLE',
+        503,
+      );
+    }
+
     const summary = await this.getCreatorSummary(creatorId);
 
     const withdrawAmount = amount ?? summary.unpaidBalance;
@@ -553,16 +582,21 @@ class RevenueService {
       throw new RevenueError('Withdrawal is not pending', 'INVALID_STATUS');
     }
 
+    // There is no transfer here yet. Marking the transaction COMPLETED and
+    // flipping every CreatorEarning to isPaidOut would tell a creator they had
+    // been paid when no Stars moved — and the settlement below is a blanket
+    // update with no amount bound, so it cannot be undone by inspection.
+    if (!PAYOUTS_ENABLED) {
+      throw new RevenueError(
+        'Payout processing is not implemented — refusing to mark earnings as paid.',
+        'PAYOUTS_UNAVAILABLE',
+        503,
+      );
+    }
+
     try {
       // In production: call Fragment API to transfer Stars
       // await fragmentPayout(transaction.user.telegramId, transaction.starsAmount);
-
-      if (env.FRAGMENT_API_KEY) {
-        logger.info(
-          { txId: transactionId, amount: transaction.starsAmount },
-          'Fragment payout would be sent here',
-        );
-      }
 
       // Mark as completed
       await prisma.starTransaction.update({

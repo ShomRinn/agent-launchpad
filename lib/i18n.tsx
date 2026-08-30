@@ -268,6 +268,7 @@ const translations: Record<string, Record<string, string>> = {
     'earnings.history': 'History',
     'earnings.availableToWithdraw': 'Available to Withdraw',
     'earnings.withdraw': 'Withdraw',
+    'earnings.payoutsNotOpen': 'Payouts are not open yet. Your earnings keep accruing.',
     'earnings.totalEarned': 'Total Earned',
     'earnings.withdrawn': 'Withdrawn',
     'earnings.characters': 'Characters',
@@ -612,6 +613,7 @@ const translations: Record<string, Record<string, string>> = {
 
     'earnings.availableToWithdraw': 'Доступно к выводу',
     'earnings.withdraw': 'Вывести',
+    'earnings.payoutsNotOpen': 'Выплаты пока не открыты. Заработок продолжает начисляться.',
     'earnings.totalEarned': 'Всего заработано',
     'earnings.withdrawn': 'Выведено',
     'earnings.characters': 'Персонажи',
@@ -1193,6 +1195,7 @@ const translations: Record<string, Record<string, string>> = {
     'earnings.title': '収益',
     'earnings.availableToWithdraw': '引き出し可能',
     'earnings.withdraw': '引き出す',
+    'earnings.payoutsNotOpen': '出金はまだ利用できません。収益は引き続き加算されます。',
     'earnings.totalEarned': '総収益',
     'earnings.noEarnings': 'まだ収益なし',
     'earnings.export': 'エクスポート',

@@ -51,13 +51,18 @@ const SummaryCard = memo(function SummaryCard({
     totalWithdrawn: number
     characterCount: number
     minWithdrawal: number
+    payoutsEnabled: boolean
   }
   onWithdraw: () => void
   isRequesting: boolean
 }) {
   const { t } = useTranslation()
   const belowMin = summary.unpaidBalance < summary.minWithdrawal
-  const canWithdraw = !isRequesting && !belowMin && summary.unpaidBalance > 0
+  // `payoutsEnabled` is false until the payout pipeline exists. Older API
+  // responses omit it, so treat a missing value as enabled rather than
+  // hiding a working button.
+  const payoutsOpen = summary.payoutsEnabled !== false
+  const canWithdraw = !isRequesting && !belowMin && payoutsOpen && summary.unpaidBalance > 0
 
   return (
     <div className="bg-gradient-to-br from-primary/20 to-secondary/20 rounded-2xl p-4 border border-primary/30">
@@ -98,7 +103,14 @@ const SummaryCard = memo(function SummaryCard({
         </div>
       </div>
 
-      {belowMin && summary.unpaidBalance > 0 && (
+      {!payoutsOpen && (
+        <div className="flex items-center gap-2 mt-3 text-xs text-muted-foreground">
+          <Clock className="w-3 h-3" />
+          {t('earnings.payoutsNotOpen')}
+        </div>
+      )}
+
+      {payoutsOpen && belowMin && summary.unpaidBalance > 0 && (
         <div className="flex items-center gap-2 mt-3 text-xs text-muted-foreground">
           <AlertCircle className="w-3 h-3" />
           {(summary.minWithdrawal - summary.unpaidBalance).toLocaleString()} more {t('common.stars')} to reach the {summary.minWithdrawal.toLocaleString()}⭐ withdrawal minimum.

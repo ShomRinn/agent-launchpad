@@ -19,6 +19,8 @@ export interface EarningsSummary {
   lastPayout: string | null;
   /** Minimum Stars required to request a withdrawal. */
   minWithdrawal: number;
+  /** False until the payout pipeline exists. Earnings still accrue. */
+  payoutsEnabled: boolean;
 }
 
 export interface CharacterEarnings {
