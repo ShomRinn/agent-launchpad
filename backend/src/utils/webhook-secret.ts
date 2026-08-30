@@ -15,7 +15,11 @@ import { env } from '../config/index.js';
  */
 
 function derive(data: string): string {
-  return crypto.createHmac('sha256', env.JWT_SECRET).update(data).digest('hex').slice(0, 64);
+  // Falls back to JWT_SECRET so existing webhooks keep verifying. Setting
+  // WEBHOOK_HMAC_KEY separates this from the JWT signing key, but invalidates
+  // every registered webhook until scripts/fix-webhooks.cjs re-registers them.
+  const secret = env.WEBHOOK_HMAC_KEY || env.JWT_SECRET;
+  return crypto.createHmac('sha256', secret).update(data).digest('hex').slice(0, 64);
 }
 
 /** Secret for a character's own bot webhook. */

@@ -89,8 +89,18 @@ const envSchema = z.object({
   // Logging
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
 
-  // Bot Token Encryption (optional, falls back to JWT_SECRET)
+  // Bot token encryption. Falls back to JWT_SECRET so existing deployments
+  // keep working, but should be its own value — JWT_SECRET is also the JWT
+  // signing key and the webhook HMAC key, so one leak loses all three.
   BOT_ENCRYPTION_KEY: z.string().optional(),
+  // Set during a key rotation so stored ciphertexts sealed with the old key
+  // still decrypt. See utils/encryption.ts.
+  BOT_ENCRYPTION_KEY_PREVIOUS: z.string().optional(),
+
+  // HMAC key for the Telegram webhook secrets. Falls back to JWT_SECRET.
+  // Changing it invalidates every registered webhook until they are
+  // re-registered — run scripts/fix-webhooks.cjs after rotating.
+  WEBHOOK_HMAC_KEY: z.string().optional(),
 
   // Webhook base URL for bot registration (optional, falls back to TELEGRAM_MINI_APP_URL)
   WEBHOOK_BASE_URL: z.string().optional(),
