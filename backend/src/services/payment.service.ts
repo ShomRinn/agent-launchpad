@@ -479,6 +479,16 @@ class PaymentService {
       'Processing successful payment',
     );
 
+    // Telegram Stars invoices are always XTR. Anything else did not come from
+    // the Stars rail we issued the invoice on, so it buys nothing.
+    if (payment.currency !== 'XTR') {
+      logger.error(
+        { telegramUserId, chargeId, currency: payment.currency },
+        'Rejected payment: currency is not XTR',
+      );
+      return;
+    }
+
     // Deduplicate — check if we already processed this charge
     const existing = await prisma.starTransaction.findUnique({
       where: { telegramPaymentId: chargeId },
@@ -714,6 +724,21 @@ class PaymentService {
       return;
     }
 
+    // The payload says WHAT was bought; the charge says what was PAID. Trusting
+    // the payload alone let a forged webhook name the largest pack at any price.
+    if (payment.total_amount !== product.starsPrice) {
+      logger.error(
+        {
+          chargeId,
+          productId: product.id,
+          expectedStars: product.starsPrice,
+          paidStars: payment.total_amount,
+        },
+        'Rejected payment: amount does not match the product price',
+      );
+      return;
+    }
+
     // Upsert the transaction (may already exist as PENDING)
     await prisma.starTransaction.upsert({
       where: { telegramPaymentId: chargeId },
@@ -806,9 +831,35 @@ class PaymentService {
     if (!tier) {
       logger.error(
         { userId, chargeId, amount: payment.total_amount, payload: payment.invoice_payload },
-        'Cannot resolve subscription tier — granting Base by default',
+        'Rejected subscription: cannot resolve a tier for this payload',
       );
-      tier = SUBSCRIPTION_PRODUCTS.find((s) => s.id === 'sub_base')!;
+      return;
+    }
+
+    // Guard the amount, but keep renewals working: Telegram replays the
+    // original charge, so a tier whose price changed later must still renew at
+    // the price the subscriber originally locked in.
+    const priorCharge = await prisma.starTransaction.findFirst({
+      where: { userId, invoicePayload: payment.invoice_payload, type: 'PLUS_SUBSCRIPTION' },
+      orderBy: { createdAt: 'desc' },
+      select: { starsAmount: true },
+    });
+
+    if (
+      payment.total_amount !== tier.starsPrice &&
+      payment.total_amount !== priorCharge?.starsAmount
+    ) {
+      logger.error(
+        {
+          userId,
+          chargeId,
+          tier: tier.id,
+          expectedStars: tier.starsPrice,
+          paidStars: payment.total_amount,
+        },
+        'Rejected subscription: amount matches neither the tier price nor the original charge',
+      );
+      return;
     }
 
     await prisma.starTransaction.upsert({

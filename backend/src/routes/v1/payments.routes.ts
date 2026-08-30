@@ -8,7 +8,6 @@ import { paymentService, PaymentError } from '../../services/payment.service.js'
 import { userService } from '../../services/user.service.js';
 import { createChildLogger } from '../../utils/logger.js';
 import type { TgPreCheckoutQuery, TgSuccessfulPayment } from '../../utils/telegram-bot.js';
-import { env } from '../../config/index.js';
 import { mainBotWebhookSecret, verifySecretToken } from '../../utils/webhook-secret.js';
 import { asyncHandler } from '../../middleware/asyncHandler.js';
 
@@ -62,9 +61,12 @@ function handlePaymentError(res: Response, error: unknown): void {
 router.post(
   '/webhook',
   asyncHandler(async (req: Request, res: Response) => {
-    // Verify webhook secret (if configured)
+    // Verified unconditionally. This used to be gated on
+    // NODE_ENV === 'production' while docker-compose.yml pins
+    // NODE_ENV=development, so on the shipped configuration the payment
+    // webhook accepted unsigned updates from anyone who could reach it.
     const secretHeader = req.headers['x-telegram-bot-api-secret-token'] as string | undefined;
-    if (env.NODE_ENV === 'production' && !verifyMainBotWebhookSecret(secretHeader)) {
+    if (!verifyMainBotWebhookSecret(secretHeader)) {
       res.status(401).json({ error: 'Unauthorized' });
       return;
     }
