@@ -160,10 +160,17 @@ class ApiClient {
   private async request<T>(
     endpoint: string,
     options: RequestInit = {},
-    retry = true
+    retry = true,
+    /**
+     * Set for the refresh call itself. Without it the refresh request queues
+     * behind the refresh it IS, and the queue is only drained once that
+     * promise settles — a deadlock with no timeout, triggered by any 401
+     * carrying TOKEN_EXPIRED.
+     */
+    isRefreshRequest = false
   ): Promise<ApiResponse<T>> {
     // Wait for any in-progress refresh
-    if (this.isRefreshing) {
+    if (this.isRefreshing && !isRefreshRequest) {
       await this.waitForRefresh();
     }
 
@@ -189,7 +196,15 @@ class ApiClient {
         headers,
       });
 
-      const data = await response.json();
+      // Parse defensively: a proxy or gateway can return an HTML error page,
+      // and throwing here would discard the status and surface a JSON syntax
+      // message as a NETWORK_ERROR with status 0.
+      let data: ApiResponse<T> & { error?: { code?: string; message?: string } };
+      try {
+        data = await response.json();
+      } catch {
+        data = {} as typeof data;
+      }
 
       if (!response.ok) {
         const error = new ApiError(
@@ -204,7 +219,7 @@ class ApiClient {
 
           if (newToken) {
             // Retry the request with new token
-            return this.request<T>(endpoint, options, false);
+            return this.request<T>(endpoint, options, false, isRefreshRequest);
           }
         }
 
@@ -280,6 +295,22 @@ class ApiClient {
    */
   async delete<T>(endpoint: string): Promise<ApiResponse<T>> {
     return this.request<T>(endpoint, { method: 'DELETE' });
+  }
+
+  /**
+   * POST the token-refresh call itself.
+   *
+   * Use this ONLY from the refresh callback. It bypasses the in-progress
+   * refresh queue — a normal post() from inside that callback would wait on
+   * the refresh it is performing and never resolve.
+   */
+  async postRefresh<T>(endpoint: string, body?: unknown): Promise<ApiResponse<T>> {
+    return this.request<T>(
+      endpoint,
+      { method: 'POST', body: body ? JSON.stringify(body) : undefined },
+      false,
+      true
+    );
   }
 }
 

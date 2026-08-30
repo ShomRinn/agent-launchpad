@@ -189,7 +189,9 @@ export function AuthProvider({
 
   const refreshToken = useCallback(async (): Promise<string | null> => {
     try {
-      const response = await apiClient.post<{ accessToken: string }>('/auth/refresh');
+      // postRefresh, not post: a plain post() here would queue behind the
+      // very refresh it is performing and never resolve.
+      const response = await apiClient.postRefresh<{ accessToken: string }>('/auth/refresh');
       if (response.data?.accessToken) {
         const { accessToken } = response.data;
         localStorage.setItem(ACCESS_TOKEN_KEY, accessToken);
