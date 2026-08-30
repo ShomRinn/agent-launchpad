@@ -189,12 +189,45 @@
   }
 }
 
-@layer utilities {
-  .scrollbar-hide {
-    -ms-overflow-style: none;
-    scrollbar-width: none;
-  }
-  .scrollbar-hide::-webkit-scrollbar {
-    display: none;
-  }
+/*
+ * Hide the scrollbar on horizontally-scrollable rows (genre chips, trending
+ * cards). They are swipeable on touch and drag/wheel-scrollable on desktop, so
+ * the bar is pure noise.
+ *
+ * Declared with Tailwind v4's `@utility` rather than a raw `@layer utilities`
+ * block: v4 registers it in the correct cascade layer that way, and a raw
+ * block sat below the engine's own utilities.
+ */
+/*
+ * No horizontal scrollbars anywhere in the app.
+ *
+ * Every horizontally-scrolling surface here is a swipeable row - genre chips,
+ * trending cards, wizard steps. On touch there is no bar to begin with; on
+ * desktop the row is still wheel- and drag-scrollable, so the bar is pure
+ * noise. `:horizontal` keeps vertical scrollbars untouched.
+ *
+ * This is deliberately global rather than per-row: the `.scrollbar-hide`
+ * utility below works (verified A/B against the real markup), but a bar was
+ * still showing in the Telegram desktop webview, so the exact element is not
+ * worth chasing per-case.
+ */
+::-webkit-scrollbar:horizontal {
+  display: none;
+  height: 0;
+}
+
+@utility scrollbar-hide {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/*
+ * Kept as a plain rule: Tailwind v4's `@utility` silently drops a nested
+ * `&::-webkit-scrollbar`, so declaring it inside the utility above emitted
+ * nothing.
+ */
+.scrollbar-hide::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
 }

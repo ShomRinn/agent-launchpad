@@ -584,7 +584,7 @@ function Step1Basics({
                 {t('create.uploadImage')}
               </button>
               {!avatarPreview && (
-                <div className="flex gap-1 overflow-x-auto pb-1">
+                <div className="flex gap-1 overflow-x-auto scrollbar-hide pb-1">
                   {gradients.map((g, i) => (
                     <button
                       key={i}

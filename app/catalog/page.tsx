@@ -21,6 +21,7 @@ import {
 } from "lucide-react"
 import { BottomNav, gradients, genreColors, genreEmojis, EnergyPill } from "@/components/app-shell"
 import { useTranslation } from "@/lib/i18n"
+import { ScrollRow } from "@/components/scroll-row"
 import {
   useCharacters,
   useTrending,
@@ -101,7 +102,7 @@ function GridSkeleton() {
 
 function FeaturedSkeleton() {
   return (
-    <div className="flex gap-3 overflow-x-auto scrollbar-hide -mx-4 px-4 pb-2">
+    <ScrollRow className="gap-3">
       {Array.from({ length: 3 }).map((_, i) => (
         <div key={i} className="bg-card rounded-2xl p-3 border border-border min-w-[160px] shrink-0 animate-pulse">
           <div className="flex items-center gap-3 mb-2">
@@ -115,7 +116,7 @@ function FeaturedSkeleton() {
           <div className="h-2 bg-muted rounded w-2/3 mt-1" />
         </div>
       ))}
-    </div>
+    </ScrollRow>
   )
 }
 
@@ -505,7 +506,7 @@ export default function CatalogPage() {
         )}
 
         {/* Genre Pills */}
-        <div className="flex gap-2 overflow-x-auto scrollbar-hide mt-3 -mx-4 px-4">
+        <ScrollRow className="gap-2 mt-3">
           {genres.map((genre) => (
             <GenrePill
               key={genre}
@@ -519,7 +520,7 @@ export default function CatalogPage() {
             selected={show18Plus}
             onClick={() => setShow18Plus(!show18Plus)}
           />
-        </div>
+        </ScrollRow>
       </div>
 
       {/* Content */}
@@ -541,11 +542,11 @@ export default function CatalogPage() {
             {trendingLoading ? (
               <FeaturedSkeleton />
             ) : trending.length > 0 ? (
-              <div className="flex gap-3 overflow-x-auto scrollbar-hide -mx-4 px-4 pb-2">
+              <ScrollRow className="gap-3">
                 {trending.slice(0, 5).map((c) => (
                   <FeaturedCard key={c.id} character={c} />
                 ))}
-              </div>
+              </ScrollRow>
             ) : null}
           </section>
         )}
