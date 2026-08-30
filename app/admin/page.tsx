@@ -1,0 +1,306 @@
+"use client"
+
+import { useState } from "react"
+import { AlertTriangle, Check, Loader2, Search, ShieldOff, X } from "lucide-react"
+import { useAuth } from "@/lib/telegram/auth"
+import {
+  useAdminActions,
+  useAdminReports,
+  useAdminStats,
+  useAdminUsers,
+  useModerationQueue,
+  type ReportResolution,
+} from "@/hooks/use-admin"
+
+/**
+ * Operator console.
+ *
+ * Deliberately inside the Mini App rather than a separate deployment: the
+ * operator is already a Telegram user, admin identity is decided server-side
+ * from ADMIN_TELEGRAM_IDS, and every endpoint here is behind `requireAdmin`.
+ * Hiding the tab is convenience; the guard is the API.
+ */
+
+type Tab = "reports" | "queue" | "users"
+
+const RESOLUTIONS: { value: ReportResolution; label: string }[] = [
+  { value: "DISMISSED", label: "Dismiss" },
+  { value: "CONTENT_REMOVED", label: "Content removed" },
+  { value: "CHARACTER_SUSPENDED", label: "Suspend character" },
+  { value: "USER_BANNED", label: "Ban user" },
+]
+
+function Stat({ label, value, alert }: { label: string; value: number | string; alert?: boolean }) {
+  return (
+    <div className="bg-card border border-border rounded-xl px-3 py-2.5">
+      <div className={`text-lg font-semibold tabular-nums ${alert ? "text-destructive" : ""}`}>
+        {value}
+      </div>
+      <div className="text-[10px] uppercase tracking-wide text-muted-foreground mt-0.5">{label}</div>
+    </div>
+  )
+}
+
+function Banner({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="flex items-start gap-2 rounded-xl border border-border bg-muted/40 px-3 py-2.5 text-xs text-muted-foreground">
+      <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+      <span>{children}</span>
+    </div>
+  )
+}
+
+export default function AdminPage() {
+  const { user } = useAuth()
+  const [tab, setTab] = useState<Tab>("reports")
+  const [search, setSearch] = useState("")
+  const [reportView, setReportView] = useState<"pending" | "resolved">("pending")
+  const [note, setNote] = useState<Record<string, string>>({})
+  const [feedback, setFeedback] = useState<string | null>(null)
+
+  const { stats } = useAdminStats()
+  const { reports, isLoading: reportsLoading } = useAdminReports(reportView)
+  const { characters, isLoading: queueLoading } = useModerationQueue()
+  const { users, isLoading: usersLoading } = useAdminUsers(search)
+  const actions = useAdminActions()
+
+  // Server-side `requireAdmin` is the real gate; this only avoids showing a
+  // screen that would 403 on every request.
+  if (!(user as { isAdmin?: boolean } | null)?.isAdmin) {
+    return (
+      <div className="min-h-screen bg-background flex items-center justify-center px-6">
+        <p className="text-sm text-muted-foreground text-center">
+          This area is for platform operators.
+        </p>
+      </div>
+    )
+  }
+
+  const act = async (fn: Promise<{ ok: boolean; message?: string }>) => {
+    const res = await fn
+    setFeedback(res.ok ? null : (res.message ?? "Action failed"))
+  }
+
+  return (
+    <div className="min-h-screen bg-background pb-24">
+      <header className="px-4 pt-4 pb-3 space-y-3">
+        <h1 className="text-xl font-bold">Operator console</h1>
+
+        <div className="grid grid-cols-3 gap-2">
+          <Stat label="Open reports" value={stats?.totalReports ?? "—"} alert={(stats?.totalReports ?? 0) > 0} />
+          <Stat label="In review" value={stats?.pendingReviews ?? "—"} alert={(stats?.pendingReviews ?? 0) > 0} />
+          <Stat label="Bots online" value={stats?.bots?.online ?? "—"} />
+        </div>
+
+        <div className="flex gap-2">
+          {(["reports", "queue", "users"] as Tab[]).map((t) => (
+            <button
+              key={t}
+              onClick={() => setTab(t)}
+              className={`px-3 py-1.5 rounded-lg text-xs capitalize transition-colors ${
+                tab === t
+                  ? "bg-primary text-primary-foreground"
+                  : "bg-muted text-muted-foreground hover:bg-muted/80"
+              }`}
+            >
+              {t}
+            </button>
+          ))}
+        </div>
+
+        {feedback && (
+          <div className="text-xs text-destructive bg-destructive/10 rounded-lg px-3 py-2">{feedback}</div>
+        )}
+      </header>
+
+      <div className="px-4 space-y-3">
+        {tab === "reports" && (
+          <>
+            <div className="flex gap-2">
+              {(["pending", "resolved"] as const).map((v) => (
+                <button
+                  key={v}
+                  onClick={() => setReportView(v)}
+                  className={`text-xs px-2.5 py-1 rounded-md capitalize ${
+                    reportView === v ? "bg-muted text-foreground" : "text-muted-foreground"
+                  }`}
+                >
+                  {v}
+                </button>
+              ))}
+            </div>
+
+            {reportsLoading && <p className="text-xs text-muted-foreground">Loading…</p>}
+            {!reportsLoading && reports.length === 0 && (
+              <p className="text-xs text-muted-foreground py-6 text-center">
+                {reportView === "pending" ? "Nothing waiting." : "No resolved reports yet."}
+              </p>
+            )}
+
+            {reports.map((r) => (
+              <div key={r.id} className="bg-card border border-border rounded-xl p-3 space-y-2">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium truncate">{r.character.name}</p>
+                    <p className="text-[11px] text-muted-foreground">
+                      {r.reason} · {new Date(r.createdAt).toLocaleDateString()}
+                      {r.reporter.username ? ` · @${r.reporter.username}` : ""}
+                    </p>
+                  </div>
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-muted text-muted-foreground shrink-0">
+                    {r.character.status}
+                  </span>
+                </div>
+
+                {r.detail && (
+                  <p className="text-xs text-muted-foreground bg-muted/40 rounded-lg px-2.5 py-2 break-words">
+                    {r.detail}
+                  </p>
+                )}
+
+                {r.status === "RESOLVED" ? (
+                  <p className="text-[11px] text-muted-foreground">
+                    {r.resolution}
+                    {r.resolutionNote ? ` — ${r.resolutionNote}` : ""}
+                  </p>
+                ) : (
+                  <>
+                    <input
+                      value={note[r.id] ?? ""}
+                      onChange={(e) => setNote((n) => ({ ...n, [r.id]: e.target.value }))}
+                      placeholder="Note (optional)"
+                      className="w-full bg-muted rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-primary"
+                    />
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {RESOLUTIONS.map((res) => (
+                        <button
+                          key={res.value}
+                          disabled={actions.pending === r.id}
+                          onClick={() => act(actions.resolveReport(r.id, res.value, note[r.id]))}
+                          className="text-[11px] py-1.5 rounded-lg bg-muted hover:bg-muted/70 disabled:opacity-50"
+                        >
+                          {actions.pending === r.id ? <Loader2 className="w-3 h-3 animate-spin mx-auto" /> : res.label}
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </div>
+            ))}
+          </>
+        )}
+
+        {tab === "queue" && (
+          <>
+            {queueLoading && <p className="text-xs text-muted-foreground">Loading…</p>}
+            {!queueLoading && characters.length === 0 && (
+              <div className="space-y-3 pt-2">
+                <p className="text-xs text-muted-foreground text-center">Queue is empty.</p>
+                <Banner>
+                  Characters only enter review when <code>REQUIRE_CHARACTER_REVIEW=true</code>, or
+                  automatically once one collects <code>REPORTS_BEFORE_REVIEW</code> pending reports.
+                </Banner>
+              </div>
+            )}
+
+            {characters.map((c) => (
+              <div key={c.id} className="bg-card border border-border rounded-xl p-3 space-y-2">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium truncate">
+                      {c.name}
+                      {c.isAdult && <span className="ml-1.5 text-[10px] text-destructive">18+</span>}
+                    </p>
+                    <p className="text-[11px] text-muted-foreground truncate">{c.tagline}</p>
+                    <p className="text-[11px] text-muted-foreground mt-0.5">
+                      by {c.creator.username ? `@${c.creator.username}` : c.creator.firstName}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex gap-1.5">
+                  <button
+                    disabled={actions.pending === c.id}
+                    onClick={() => act(actions.approveCharacter(c.id))}
+                    className="flex-1 text-[11px] py-1.5 rounded-lg bg-primary text-primary-foreground disabled:opacity-50 flex items-center justify-center gap-1"
+                  >
+                    <Check className="w-3 h-3" /> Approve
+                  </button>
+                  <button
+                    disabled={actions.pending === c.id}
+                    onClick={() => act(actions.rejectCharacter(c.id, note[c.id] || "Rejected by moderator"))}
+                    className="flex-1 text-[11px] py-1.5 rounded-lg bg-muted disabled:opacity-50 flex items-center justify-center gap-1"
+                  >
+                    <X className="w-3 h-3" /> Reject
+                  </button>
+                </div>
+              </div>
+            ))}
+          </>
+        )}
+
+        {tab === "users" && (
+          <>
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search by username or Telegram id"
+                className="w-full bg-muted rounded-lg pl-8 pr-3 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-primary"
+              />
+            </div>
+
+            {usersLoading && <p className="text-xs text-muted-foreground">Loading…</p>}
+            {!usersLoading && users.length === 0 && (
+              <p className="text-xs text-muted-foreground py-6 text-center">No users match.</p>
+            )}
+
+            {users.map((u) => (
+              <div key={u.id} className="bg-card border border-border rounded-xl p-3 space-y-2">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium truncate">
+                      {u.username ? `@${u.username}` : u.firstName}
+                      {u.isBanned && <span className="ml-1.5 text-[10px] text-destructive">banned</span>}
+                    </p>
+                    <p className="text-[11px] text-muted-foreground tabular-nums">
+                      {u.telegramId} · {u.messageCount} msgs · {u.characterCount} chars
+                    </p>
+                    {u.isBanned && u.banReason && (
+                      <p className="text-[11px] text-destructive mt-0.5">{u.banReason}</p>
+                    )}
+                  </div>
+                </div>
+                {u.isBanned ? (
+                  <button
+                    disabled={actions.pending === u.id}
+                    onClick={() => act(actions.unbanUser(u.id))}
+                    className="w-full text-[11px] py-1.5 rounded-lg bg-muted disabled:opacity-50"
+                  >
+                    Unban
+                  </button>
+                ) : (
+                  <div className="flex gap-1.5">
+                    <input
+                      value={note[u.id] ?? ""}
+                      onChange={(e) => setNote((n) => ({ ...n, [u.id]: e.target.value }))}
+                      placeholder="Reason"
+                      className="flex-1 bg-muted rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-primary"
+                    />
+                    <button
+                      disabled={actions.pending === u.id || !(note[u.id] ?? "").trim()}
+                      onClick={() => act(actions.banUser(u.id, note[u.id]!))}
+                      className="text-[11px] px-3 rounded-lg bg-destructive text-destructive-foreground disabled:opacity-40 flex items-center gap-1"
+                    >
+                      <ShieldOff className="w-3 h-3" /> Ban
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </>
+        )}
+      </div>
+    </div>
+  )
+}

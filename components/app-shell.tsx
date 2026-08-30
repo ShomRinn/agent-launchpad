@@ -1,7 +1,7 @@
 "use client"
 
 import Link from "next/link"
-import { Compass, Layers, User, Zap } from "lucide-react"
+import { Compass, Layers, Shield, User, Zap } from "lucide-react"
 import { memo } from "react"
 import { useAuth } from "@/lib/telegram/auth"
 import { useTranslation } from "@/lib/i18n"
@@ -61,7 +61,7 @@ export const genreEmojis: Record<string, string> = {
 // ============================================================================
 // BOTTOM NAVIGATION
 // ============================================================================
-type NavKey = "catalog" | "characters" | "profile"
+type NavKey = "catalog" | "characters" | "profile" | "admin"
 
 const navItemDefs = [
   { icon: Compass, tKey: "nav.catalog", href: "/catalog", key: "catalog" as const },
@@ -71,10 +71,18 @@ const navItemDefs = [
 
 export const BottomNav = memo(function BottomNav({ active }: { active: NavKey }) {
   const { t } = useTranslation()
+  const { user } = useAuth()
+  // Operators get a fourth tab. Server-side requireAdmin is the actual gate —
+  // this only avoids showing a screen that would 403 on every request.
+  const isAdmin = (user as { isAdmin?: boolean } | null)?.isAdmin === true
+  const items = isAdmin
+    ? [...navItemDefs, { icon: Shield, tKey: "nav.admin", href: "/admin", key: "admin" as const }]
+    : navItemDefs
+
   return (
     <nav className="fixed bottom-0 left-0 right-0 z-50 bg-card/95 backdrop-blur-md border-t border-border pb-6 pt-2 safe-area-bottom">
       <div className="flex items-center justify-around max-w-md mx-auto">
-        {navItemDefs.map((item) => (
+        {items.map((item) => (
           <Link
             key={item.key}
             href={item.href}

@@ -1,0 +1,163 @@
+"use client"
+
+import { useCallback, useState } from "react"
+import useSWR, { mutate as globalMutate } from "swr"
+import { apiClient } from "@/lib/telegram/api"
+
+/**
+ * Operator console data layer.
+ *
+ * The 14 /admin endpoints have existed and been guarded since the beginning,
+ * but nothing in the frontend ever called them — moderation was possible only
+ * with curl. These hooks are the missing half.
+ *
+ * Every endpoint is behind `requireAdmin` server-side, so hiding the UI is a
+ * convenience, not the access control.
+ */
+
+const fetcher = async <T,>(path: string): Promise<T> => {
+  const res = await apiClient.get<T>(path)
+  return res.data as T
+}
+
+export interface AdminStats {
+  totalUsers?: number
+  totalCharacters?: number
+  totalMessages?: number
+  pendingReviews: number
+  totalReports: number
+  bots?: { total?: number; online?: number; error?: number }
+}
+
+export interface AdminReport {
+  id: string
+  reason: string
+  detail: string | null
+  status: "PENDING" | "RESOLVED"
+  resolution: string | null
+  resolutionNote: string | null
+  createdAt: string
+  resolvedAt: string | null
+  character: { id: string; name: string; status: string }
+  reporter: { id: string; username: string | null }
+}
+
+export interface QueuedCharacter {
+  id: string
+  name: string
+  tagline: string
+  avatarUrl: string | null
+  isAdult: boolean
+  status: string
+  createdAt: string
+  creator: { id: string; username: string | null; firstName: string }
+}
+
+export interface AdminUser {
+  id: string
+  telegramId: string
+  username: string | null
+  firstName: string
+  isPlus: boolean
+  isCreator: boolean
+  isBanned: boolean
+  banReason: string | null
+  messageCount: number
+  characterCount: number
+  createdAt: string
+}
+
+export type ReportResolution =
+  | "DISMISSED"
+  | "CONTENT_REMOVED"
+  | "USER_BANNED"
+  | "CHARACTER_SUSPENDED"
+
+export function useAdminStats() {
+  const { data, error, isLoading, mutate } = useSWR<AdminStats>(
+    "/admin/stats",
+    fetcher,
+    { revalidateOnFocus: true, dedupingInterval: 10_000 }
+  )
+  return { stats: data ?? null, error, isLoading, refresh: mutate }
+}
+
+export function useAdminReports(status: "pending" | "resolved") {
+  const key = `/admin/reports?status=${status}&limit=50`
+  const { data, error, isLoading, mutate } = useSWR<{ reports: AdminReport[] }>(
+    key,
+    fetcher,
+    { revalidateOnFocus: true }
+  )
+  return { reports: data?.reports ?? [], error, isLoading, refresh: mutate }
+}
+
+export function useModerationQueue() {
+  const { data, error, isLoading, mutate } = useSWR<{ characters: QueuedCharacter[] }>(
+    "/admin/characters/queue?limit=50",
+    fetcher,
+    { revalidateOnFocus: true }
+  )
+  return { characters: data?.characters ?? [], error, isLoading, refresh: mutate }
+}
+
+export function useAdminUsers(search: string) {
+  const query = search.trim() ? `&search=${encodeURIComponent(search.trim())}` : ""
+  const { data, error, isLoading, mutate } = useSWR<{ users: AdminUser[] }>(
+    `/admin/users?limit=25${query}`,
+    fetcher,
+    { revalidateOnFocus: false, keepPreviousData: true }
+  )
+  return { users: data?.users ?? [], error, isLoading, refresh: mutate }
+}
+
+/**
+ * Every mutating admin action, with the error message surfaced rather than
+ * swallowed — an operator needs to know *why* a ban was refused.
+ */
+export function useAdminActions() {
+  const [pending, setPending] = useState<string | null>(null)
+
+  const run = useCallback(
+    async (
+      id: string,
+      path: string,
+      body?: unknown,
+      revalidate: string[] = []
+    ): Promise<{ ok: boolean; message?: string }> => {
+      setPending(id)
+      try {
+        await apiClient.post(path, body)
+        await Promise.all(
+          revalidate.map((prefix) =>
+            globalMutate((key) => typeof key === "string" && key.includes(prefix), undefined, {
+              revalidate: true,
+            })
+          )
+        )
+        return { ok: true }
+      } catch (err) {
+        return { ok: false, message: err instanceof Error ? err.message : "Action failed" }
+      } finally {
+        setPending(null)
+      }
+    },
+    []
+  )
+
+  return {
+    pending,
+    resolveReport: (id: string, action: ReportResolution, note?: string) =>
+      run(id, `/admin/reports/${id}/resolve`, { action, note }, ["/admin/reports", "/admin/stats"]),
+    approveCharacter: (id: string) =>
+      run(id, `/admin/characters/${id}/approve`, undefined, ["/admin/characters", "/admin/stats"]),
+    rejectCharacter: (id: string, reason: string) =>
+      run(id, `/admin/characters/${id}/reject`, { reason }, ["/admin/characters", "/admin/stats"]),
+    suspendCharacter: (id: string, reason: string) =>
+      run(id, `/admin/characters/${id}/suspend`, { reason }, ["/admin/characters", "/admin/stats"]),
+    banUser: (id: string, reason: string) =>
+      run(id, `/admin/users/${id}/ban`, { reason }, ["/admin/users", "/admin/stats"]),
+    unbanUser: (id: string) =>
+      run(id, `/admin/users/${id}/unban`, undefined, ["/admin/users", "/admin/stats"]),
+  }
+}

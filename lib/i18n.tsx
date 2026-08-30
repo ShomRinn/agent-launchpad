@@ -10,6 +10,7 @@ const translations: Record<string, Record<string, string>> = {
     'nav.create': 'Create',
     'nav.earnings': 'Earnings',
     'nav.profile': 'Profile',
+    'nav.admin': 'Admin',
 
     // Profile
     'profile.memberSince': 'Member since',
@@ -363,6 +364,7 @@ const translations: Record<string, Record<string, string>> = {
     'nav.create': 'Создать',
     'nav.earnings': 'Доходы',
     'nav.profile': 'Профиль',
+    'nav.admin': 'Админ',
 
     // Profile
     'profile.memberSince': 'Участник с',

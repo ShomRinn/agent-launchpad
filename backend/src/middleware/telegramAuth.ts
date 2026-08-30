@@ -292,6 +292,11 @@ const adminTelegramIds = new Set(
  * Note the default is an empty list, so an unconfigured deployment denies
  * everyone rather than admitting everyone.
  */
+/** True when this Telegram id is listed in ADMIN_TELEGRAM_IDS. */
+export function isAdminTelegramId(telegramId: bigint | string): boolean {
+  return adminTelegramIds.has(telegramId.toString());
+}
+
 export function requireAdmin(req: Request, res: Response, next: NextFunction): void {
   if (!req.user) {
     sendError(res, ErrorCodes.UNAUTHORIZED, 'Auth required', 401);

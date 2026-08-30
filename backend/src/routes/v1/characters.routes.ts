@@ -19,6 +19,7 @@ import { uploadFile, generateKey } from '../../utils/storage.js';
 import { analyticsService } from '../../services/analytics.service.js';
 import { botService } from '../../services/bot.service.js';
 import { decrypt } from '../../utils/encryption.js';
+import { env } from '../../config/index.js';
 
 const logger = createChildLogger('characters-routes');
 const router: IRouter = Router();
@@ -808,10 +809,17 @@ router.post(
         return;
       }
 
+      // IN_REVIEW when review is required, otherwise straight to PUBLISHED.
+      // Before this, nothing assigned IN_REVIEW anywhere at runtime, so the
+      // admin queue could never contain anything.
+      const nextStatus = env.REQUIRE_CHARACTER_REVIEW
+        ? CharacterStatus.IN_REVIEW
+        : CharacterStatus.PUBLISHED;
+
       const updated = await prisma.character.update({
         where: { id },
         data: {
-          status: CharacterStatus.PUBLISHED,
+          status: nextStatus,
           publishedAt: character.publishedAt ?? new Date(),
         },
       });
@@ -1007,8 +1015,27 @@ router.post('/:id/report', authenticateJwt, async (req: Request<{ id: string }>,
       },
     });
 
+    // Enough reports pulls a published character into the moderation queue.
+    // Without this, reports piled up and nothing ever surfaced them.
+    const pendingReports = await prisma.report.count({
+      where: { characterId: id, status: 'PENDING' },
+    });
+
+    if (pendingReports >= env.REPORTS_BEFORE_REVIEW) {
+      const { count } = await prisma.character.updateMany({
+        where: { id, status: 'PUBLISHED' },
+        data: { status: 'IN_REVIEW' },
+      });
+      if (count > 0) {
+        logger.warn(
+          { characterId: id, pendingReports },
+          'Character pulled into review after reaching the report threshold',
+        );
+      }
+    }
+
     logger.info({ characterId: id, category, userId: req.user!.id }, 'Character reported');
-    sendSuccess(res, { reported: true });
+    sendSuccess(res, { reported: true, pendingReports });
   } catch (error) {
     logger.error({ error }, 'Failed to report character');
     sendError(res, ErrorCodes.INTERNAL_ERROR, 'Failed to submit report', 500);

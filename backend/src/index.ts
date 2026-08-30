@@ -57,6 +57,13 @@ async function startServer(): Promise<void> {
     logger.info('✅ Periodic task scheduler started');
 
     // Start HTTP server
+    if (!env.ADMIN_TELEGRAM_IDS.trim()) {
+      logger.warn(
+        'ADMIN_TELEGRAM_IDS is empty — every /admin route will 403 for everyone, ' +
+          'including you. Set it to your Telegram id to reach the operator console.',
+      );
+    }
+
     const server = app.listen(env.PORT, env.HOST, () => {
       logger.info(`🚀 Server running at http://${env.HOST}:${env.PORT}`);
       logger.info(`📝 Environment: ${env.NODE_ENV}`);

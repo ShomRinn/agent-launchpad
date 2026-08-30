@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { authService, AuthError, AuthErrorCode } from '../../services/auth.service.js';
 import { sendSuccess, sendError, ErrorCodes } from '../../utils/response.js';
 import { validate } from '../../middleware/validate.js';
-import { authenticateJwt } from '../../middleware/telegramAuth.js';
+import { authenticateJwt, isAdminTelegramId } from '../../middleware/telegramAuth.js';
 import { redisAuthRateLimiter } from '../../middleware/rateLimit.js';
 import { createChildLogger } from '../../utils/logger.js';
 
@@ -65,7 +65,7 @@ router.post(
 
       sendSuccess(res, {
         accessToken: result.accessToken,
-        user: result.user,
+        user: { ...result.user, isAdmin: isAdminTelegramId(result.user.telegramId) },
         isNewUser: result.isNewUser,
       });
     } catch (error) {
@@ -177,6 +177,7 @@ router.get('/me', authenticateJwt, async (req: Request, res: Response) => {
 
     sendSuccess(res, {
       user: {
+        isAdmin: isAdminTelegramId(req.user.telegramId),
         id: req.user.id,
         telegramId: req.user.telegramId.toString(),
         username: req.user.username,
@@ -322,6 +323,7 @@ router.post('/verify', authenticateJwt, async (req: Request, res: Response) => {
     sendSuccess(res, {
       valid: true,
       user: {
+        isAdmin: isAdminTelegramId(req.user.telegramId),
         id: req.user.id,
         telegramId: req.user.telegramId.toString(),
         username: req.user.username,

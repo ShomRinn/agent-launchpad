@@ -142,6 +142,24 @@ const envSchema = z.object({
 
   // Admin
   ADMIN_TELEGRAM_IDS: z.string().default(''), // comma-separated Telegram IDs
+
+  // Moderation.
+  //
+  // Nothing ever assigned IN_REVIEW at runtime — publishing went straight
+  // DRAFT -> PUBLISHED — so the admin moderation queue was empty by
+  // construction, not because everything was clean.
+  //
+  // Off by default: turning it on stops creators self-publishing, which is a
+  // product decision, not a default to impose.
+  REQUIRE_CHARACTER_REVIEW: z
+    .string()
+    .optional()
+    .transform((v) => v === 'true')
+    .pipe(z.boolean()),
+
+  // Reports needed before a published character is pulled into the queue
+  // automatically. This is what fills the queue when review is optional.
+  REPORTS_BEFORE_REVIEW: z.coerce.number().int().positive().default(3),
 });
 
 const parsed = envSchema.safeParse(process.env);
