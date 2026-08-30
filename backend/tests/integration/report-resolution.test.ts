@@ -63,13 +63,17 @@ describe('report resolutions are carried out', () => {
     expect(after.status).toBe('PAUSED');
   });
 
-  it('pauses the character on CHARACTER_SUSPENDED without banning anyone', async () => {
+  it('holds the character in review on CHARACTER_SUSPENDED, without banning anyone', async () => {
     const { creator, character, report } = await reportedCharacter();
 
     const { resolve } = await asOperator();
     expect((await resolve(report.id, 'CHARACTER_SUSPENDED')).status).toBe(200);
 
-    expect((await prisma.character.findUniqueOrThrow({ where: { id: character.id } })).status).toBe('PAUSED');
+    // IN_REVIEW rather than PAUSED: PAUSED is on the publish allowlist, so the
+    // creator lifted the suspension in one call.
+    const after = await prisma.character.findUniqueOrThrow({ where: { id: character.id } });
+    expect(after.status).toBe('IN_REVIEW');
+    expect(after.reviewReason).toBe('OPERATOR_SUSPENSION');
     expect((await prisma.user.findUniqueOrThrow({ where: { id: creator.id } })).isBanned).toBe(false);
   });
 

@@ -383,7 +383,10 @@ router.post('/characters/:id/suspend', validate(reasonBody), async (req: Request
 
     const character = await prisma.character.update({
       where: { id: req.params.id },
-      data: { status: 'PAUSED' },
+      // IN_REVIEW, not PAUSED: PAUSED is on the publish allowlist, so the
+      // creator lifted an operator's suspension in one call. See the same
+      // change on the CHARACTER_SUSPENDED resolution below.
+      data: { status: 'IN_REVIEW', reviewReason: 'OPERATOR_SUSPENSION' },
       select: { id: true, name: true, status: true },
     });
 
@@ -578,7 +581,16 @@ router.post('/reports/:id/resolve', validate(resolveReportBody), async (req: Req
       if (resolution === 'CONTENT_REMOVED' || resolution === 'CHARACTER_SUSPENDED') {
         await tx.character.update({
           where: { id: report.characterId },
-          data: { status: resolution === 'CONTENT_REMOVED' ? 'REJECTED' : 'PAUSED' },
+          // A suspension the creator can undo is not a suspension. PAUSED is
+          // on the publish allowlist, so with review not required — the
+          // default — the creator republished in one call while the report sat
+          // closed and the audit log kept saying SUSPEND_CHARACTER. IN_REVIEW
+          // is off that allowlist, equally dark to the bot, and already has a
+          // rendered lift path: it is what the queue tab shows.
+          data:
+            resolution === 'CONTENT_REMOVED'
+              ? { status: 'REJECTED', reviewReason: null }
+              : { status: 'IN_REVIEW', reviewReason: 'OPERATOR_SUSPENSION' },
         });
         await audit(
           resolution === 'CONTENT_REMOVED' ? 'REMOVE_CHARACTER' : 'SUSPEND_CHARACTER',
@@ -591,6 +603,12 @@ router.post('/reports/:id/resolve', validate(resolveReportBody), async (req: Req
         // Pause the reported character too: a banned creator whose character
         // is still PUBLISHED keeps serving users, which is the gap that made
         // the unapplied ban dangerous rather than merely untidy.
+        //
+        // PAUSED here, not IN_REVIEW like the suspension above. A banned
+        // creator is refused before they reach /publish, so PAUSED is not
+        // escapable while the ban stands — and routing it to IN_REVIEW would
+        // drop a banned creator's reported character into a queue whose only
+        // verbs are Approve, which republishes it, and Reject.
         await tx.character.update({
           where: { id: report.characterId },
           data: { status: 'PAUSED' },

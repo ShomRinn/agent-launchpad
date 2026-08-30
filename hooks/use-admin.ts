@@ -47,6 +47,8 @@ export interface AdminReport {
   reporter: { id: string; username: string | null }
 }
 
+export type ReviewReason = "PUBLISH_REVIEW" | "REPORT_THRESHOLD" | "OPERATOR_SUSPENSION"
+
 export interface QueuedCharacter {
   id: string
   name: string
@@ -55,6 +57,10 @@ export interface QueuedCharacter {
   isAdult: boolean
   status: string
   createdAt: string
+  /** Why it is in the queue. Null for rows that predate the column. */
+  reviewReason: ReviewReason | null
+  /** Still-open reports against it. "reported · 0 open" means approve. */
+  pendingReports: number
   creator: { id: string; username: string | null; firstName: string }
 }
 

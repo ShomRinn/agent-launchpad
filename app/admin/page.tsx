@@ -9,6 +9,7 @@ import {
   useAdminStats,
   useAdminUsers,
   useModerationQueue,
+  type QueuedCharacter,
   type ReportResolution,
 } from "@/hooks/use-admin"
 
@@ -33,6 +34,28 @@ const RESOLUTIONS: { value: ReportResolution; label: string }[] = [
 /** What to call an account on screen. */
 function handleOf(creator: { username: string | null; firstName: string }): string {
   return creator.username ? `@${creator.username}` : creator.firstName
+}
+
+/**
+ * Why a character is in the queue. Without this every card looks like a fresh
+ * submission, so an operator approves one another operator deliberately took
+ * down. "reported · 0 open" is the case where the automatic restore could not
+ * fire and the character is waiting for someone to press Approve.
+ */
+function queueBadge(c: QueuedCharacter): { text: string; tone: string } {
+  switch (c.reviewReason) {
+    case "OPERATOR_SUSPENSION":
+      return { text: "suspended by operator", tone: "bg-destructive/15 text-destructive" }
+    case "REPORT_THRESHOLD":
+      return {
+        text: `reported · ${c.pendingReports} open`,
+        tone: c.pendingReports === 0 ? "bg-primary/15 text-primary" : "bg-muted text-muted-foreground",
+      }
+    case "PUBLISH_REVIEW":
+      return { text: "new submission", tone: "bg-muted text-muted-foreground" }
+    default:
+      return { text: "in review", tone: "bg-muted text-muted-foreground" }
+  }
 }
 
 function Stat({
@@ -287,9 +310,14 @@ export default function AdminPage() {
                     </p>
                     <p className="text-[11px] text-muted-foreground truncate">{c.tagline}</p>
                     <p className="text-[11px] text-muted-foreground mt-0.5">
-                      by {c.creator.username ? `@${c.creator.username}` : c.creator.firstName}
+                      by {handleOf(c.creator)}
                     </p>
                   </div>
+                  <span
+                    className={`text-[10px] px-1.5 py-0.5 rounded shrink-0 ${queueBadge(c).tone}`}
+                  >
+                    {queueBadge(c).text}
+                  </span>
                 </div>
                 <div className="flex gap-1.5">
                   <button

@@ -86,6 +86,22 @@ function pendingReport(over: Record<string, unknown> = {}) {
   };
 }
 
+function queued(over: Record<string, unknown> = {}) {
+  return {
+    id: 'char_1',
+    name: 'Aria',
+    tagline: 'A companion for long nights',
+    avatarUrl: null,
+    isAdult: false,
+    status: 'IN_REVIEW',
+    createdAt: '2026-08-30T00:00:00.000Z',
+    reviewReason: 'PUBLISH_REVIEW',
+    pendingReports: 0,
+    creator: { id: 'user_1', username: 'maker', firstName: 'Mo' },
+    ...over,
+  };
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   auth.user = { isAdmin: true };
@@ -194,5 +210,50 @@ describe('the report card names what it acts on', () => {
     await renderConsole();
 
     expect(screen.getByRole('button', { name: 'Ban Sam' })).toBeTruthy();
+  });
+});
+
+describe('a queue card says why the character is there', () => {
+  const show = (c: Record<string, unknown>) => {
+    hooks.queue = { characters: [c], isLoading: false, error: undefined, refresh: vi.fn() };
+  };
+
+  it('marks an operator suspension so nobody approves it as a fresh submission', async () => {
+    show(queued({ reviewReason: 'OPERATOR_SUSPENSION' }));
+
+    await renderConsole();
+    openTab('Queue');
+
+    expect(screen.getByText('suspended by operator')).toBeTruthy();
+  });
+
+  it('says how many reports are still open against a reported character', async () => {
+    show(queued({ reviewReason: 'REPORT_THRESHOLD', pendingReports: 2 }));
+
+    await renderConsole();
+    openTab('Queue');
+
+    expect(screen.getByText('reported · 2 open')).toBeTruthy();
+  });
+
+  it('flags a reported character with nothing left open as ready to approve', async () => {
+    // The restore could not fire — concurrent dismissals, or a reporter's
+    // account taking its pending report with it. This badge is how an
+    // operator finds it.
+    show(queued({ reviewReason: 'REPORT_THRESHOLD', pendingReports: 0 }));
+
+    await renderConsole();
+    openTab('Queue');
+
+    expect(screen.getByText('reported · 0 open')).toBeTruthy();
+  });
+
+  it('marks a genuinely new submission', async () => {
+    show(queued());
+
+    await renderConsole();
+    openTab('Queue');
+
+    expect(screen.getByText('new submission')).toBeTruthy();
   });
 });
