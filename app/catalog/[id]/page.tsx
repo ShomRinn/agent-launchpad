@@ -4,6 +4,7 @@ import { useState, use, memo, useCallback, useEffect, useRef } from "react"
 import Link from "next/link"
 import { useSearchParams } from "next/navigation"
 import {
+  X,
   ChevronLeft,
   Star,
   MessageCircle,
@@ -27,6 +28,8 @@ import { gradients, genreColors } from "@/components/app-shell"
 import {
   useCharacter,
   useToggleFavorite,
+  useReportCharacter,
+  type ReportCategory,
   useSimilarCharacters,
   type ApiCharacter,
   type ApiCharacterDetail,
@@ -214,6 +217,11 @@ export default function CharacterDetailPage({ params }: { params: Promise<{ id: 
   const { t } = useTranslation()
   const { character, isLoading, error, mutate } = useCharacter(id)
   const { toggleFavorite, isToggling } = useToggleFavorite(id)
+  const { report, isReporting } = useReportCharacter(id)
+  const [showReport, setShowReport] = useState(false)
+  const [reportCategory, setReportCategory] = useState<ReportCategory>("scam")
+  const [reportDetail, setReportDetail] = useState("")
+  const [reportResult, setReportResult] = useState<string | null>(null)
   const { characters: similarCharacters } = useSimilarCharacters(
     character?.id ?? null,
     character?.genres ?? [],
@@ -777,6 +785,80 @@ export default function CharacterDetailPage({ params }: { params: Promise<{ id: 
           )}
         </div>
       </div>
+
+      {/* Discreet, not a primary action - but present. Reporting was
+          impossible from the product before this. */}
+      <div className="px-4 pb-24 pt-2">
+        <button
+          onClick={() => { setReportResult(null); setShowReport(true) }}
+          className="text-xs text-muted-foreground hover:text-destructive transition-colors"
+        >
+          {t('detail.reportCta')}
+        </button>
+      </div>
+
+      {/* Report sheet. POST /characters/:id/report has always existed; nothing
+          ever called it, so the notice-and-action surface was unreachable. */}
+      {showReport && (
+        <div
+          className="fixed inset-0 z-[60] bg-black/50 flex items-end"
+          onClick={() => setShowReport(false)}
+        >
+          <div
+            className="w-full bg-card rounded-t-2xl p-4 space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold">{t('detail.reportTitle')}</h3>
+              <button onClick={() => setShowReport(false)} className="p-1 hover:bg-muted rounded-lg">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {reportResult ? (
+              <p className="text-sm text-muted-foreground py-4 text-center">{reportResult}</p>
+            ) : (
+              <>
+                <div className="grid grid-cols-2 gap-2">
+                  {(["scam", "impersonation", "illegal", "spam", "other"] as ReportCategory[]).map((c) => (
+                    <button
+                      key={c}
+                      onClick={() => setReportCategory(c)}
+                      className={`py-2 px-3 rounded-lg text-xs transition-colors ${
+                        reportCategory === c
+                          ? "bg-primary text-primary-foreground"
+                          : "bg-muted text-muted-foreground hover:bg-muted/80"
+                      }`}
+                    >
+                      {t(`detail.reportReason.${c}`)}
+                    </button>
+                  ))}
+                </div>
+
+                <textarea
+                  value={reportDetail}
+                  onChange={(e) => setReportDetail(e.target.value)}
+                  placeholder={t('detail.reportDetailPlaceholder')}
+                  rows={3}
+                  maxLength={2000}
+                  className="w-full px-3 py-2 bg-muted rounded-lg text-sm resize-none focus:outline-none focus:ring-1 focus:ring-primary"
+                />
+
+                <button
+                  onClick={async () => {
+                    const res = await report(reportCategory, reportDetail || undefined)
+                    setReportResult(res.ok ? t('detail.reportThanks') : res.message ?? t('detail.reportFailed'))
+                  }}
+                  disabled={isReporting}
+                  className="w-full py-2.5 rounded-xl bg-destructive text-destructive-foreground text-sm font-medium disabled:opacity-50"
+                >
+                  {isReporting ? t('detail.submitting') : t('detail.reportSubmit')}
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   )
 }

@@ -370,3 +370,48 @@ export function useInfiniteScroll(
 
   return sentinelRef
 }
+
+/**
+ * Report a character for abuse.
+ *
+ * POST /characters/:id/report has existed since the beginning but nothing in
+ * the frontend ever called it, so users had no way to report anything — the
+ * whole notice-and-action surface was unreachable from the product.
+ */
+export type ReportCategory = "scam" | "impersonation" | "illegal" | "spam" | "other"
+
+export function useReportCharacter(characterId: string) {
+  const [isReporting, setIsReporting] = useState(false)
+
+  const report = useCallback(
+    async (category: ReportCategory, description?: string): Promise<{ ok: boolean; message?: string }> => {
+      if (isReporting) return { ok: false }
+      setIsReporting(true)
+      try {
+        const token = apiClient.getAccessToken()
+        const headers: Record<string, string> = { "Content-Type": "application/json" }
+        if (token) headers["Authorization"] = `Bearer ${token}`
+
+        const res = await fetch(`${API_BASE}/characters/${characterId}/report`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ category, description }),
+        })
+        const body = await res.json().catch(() => ({}))
+        if (!res.ok) {
+          // "You already reported this" is a 400 the user should simply be
+          // told, not an error to swallow.
+          return { ok: false, message: body?.error?.message }
+        }
+        return { ok: true }
+      } catch {
+        return { ok: false }
+      } finally {
+        setIsReporting(false)
+      }
+    },
+    [characterId, isReporting]
+  )
+
+  return { report, isReporting }
+}
