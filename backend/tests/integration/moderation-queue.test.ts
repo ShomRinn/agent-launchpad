@@ -30,6 +30,9 @@ describe('moderation queue is reachable', () => {
 
     const after = await prisma.character.findUniqueOrThrow({ where: { id: character.id } });
     expect(after.status).toBe('IN_REVIEW');
+    // Stamped so dismissing the reports can undo it. Without a reason the
+    // restore cannot tell this apart from a character that was never live.
+    expect(after.reviewReason).toBe('REPORT_THRESHOLD');
   });
 
   it('leaves a character alone below the threshold', async () => {
@@ -57,7 +60,19 @@ describe('moderation queue is reachable', () => {
       .set('Authorization', await authHeader(admin));
 
     expect(res.status).toBe(200);
-    expect((res.body.data.characters as Array<{ id: string }>).map((c) => c.id)).toContain(character.id);
+    const listed = res.body.data.characters as Array<{
+      id: string;
+      reviewReason: string | null;
+      pendingReports: number;
+    }>;
+    expect(listed.map((c) => c.id)).toContain(character.id);
+
+    // The card has to say why a character is here and whether anything is
+    // still open against it — "reported, 0 open" is the signal that an
+    // automatic restore could not fire and an operator should approve.
+    const queued = listed.find((c) => c.id === character.id)!;
+    expect(queued).toHaveProperty('reviewReason');
+    expect(queued.pendingReports).toBe(0);
   });
 
   it('counts open reports and pending reviews on the dashboard', async () => {

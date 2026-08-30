@@ -256,11 +256,21 @@ router.get('/characters/queue', async (req: Request, res: Response) => {
         isAdult: true,
         status: true,
         createdAt: true,
+        // Why it is here, and whether anything is still open against it. A
+        // card that says "reported" with zero open reports is the signal that
+        // an automatic restore could not fire and an operator should approve.
+        reviewReason: true,
         creator: { select: { id: true, username: true, firstName: true } },
+        _count: { select: { reports: { where: { status: 'PENDING' } } } },
       },
     });
 
-    sendSuccess(res, { characters });
+    sendSuccess(res, {
+      characters: characters.map(({ _count, ...c }) => ({
+        ...c,
+        pendingReports: _count.reports,
+      })),
+    });
   } catch (error) {
     logger.error({ error }, 'Failed to get moderation queue');
     sendError(res, ErrorCodes.INTERNAL_ERROR, 'Failed to get queue', 500);
@@ -274,7 +284,7 @@ router.post('/characters/:id/approve', async (req: Request<{ id: string }>, res:
   try {
     const character = await prisma.character.update({
       where: { id: req.params.id },
-      data: { status: 'PUBLISHED', publishedAt: new Date() },
+      data: { status: 'PUBLISHED', publishedAt: new Date(), reviewReason: null },
       select: { id: true, name: true, status: true },
     });
 
@@ -303,7 +313,7 @@ router.post('/characters/:id/reject', validate(reasonBody), async (req: Request<
 
     const character = await prisma.character.update({
       where: { id: req.params.id },
-      data: { status: 'REJECTED' },
+      data: { status: 'REJECTED', reviewReason: null },
       select: { id: true, name: true, status: true },
     });
 
@@ -531,6 +541,39 @@ router.post('/reports/:id/resolve', validate(resolveReportBody), async (req: Req
             newValue: { reason, reportId: report.id },
           },
         });
+
+      // Dismissing the last report has to undo what the reports did. A
+      // character is pulled into review automatically once it collects
+      // REPORTS_BEFORE_REVIEW pending reports, and review is dark — the bot
+      // serves PUBLISHED and DRAFT only. Without this, three throwaway
+      // accounts take a character offline and an operator dismissing all three
+      // as bogus leaves it exactly as dark as the brigade did.
+      //
+      // Both the status and the reason live in the updateMany WHERE, so the
+      // transition is re-checked atomically against a concurrent operator
+      // action, and only a character the *reports* put here comes back:
+      // PUBLISH_REVIEW was never live, OPERATOR_SUSPENSION is an operator
+      // judgement, and NULL is an unstamped or creator-edited row.
+      //
+      // publishedAt is deliberately untouched — the catalog orders by it, and
+      // a restore is not a new publication.
+      if (resolution === 'DISMISSED') {
+        const stillOpen = await tx.report.count({
+          where: { characterId: report.characterId, status: 'PENDING' },
+        });
+
+        if (stillOpen === 0) {
+          const { count } = await tx.character.updateMany({
+            where: {
+              id: report.characterId,
+              status: 'IN_REVIEW',
+              reviewReason: 'REPORT_THRESHOLD',
+            },
+            data: { status: 'PUBLISHED', reviewReason: null },
+          });
+          if (count > 0) await audit('RESTORE_CHARACTER', 'character', report.characterId);
+        }
+      }
 
       if (resolution === 'CONTENT_REMOVED' || resolution === 'CHARACTER_SUSPENDED') {
         await tx.character.update({

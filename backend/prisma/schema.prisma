@@ -14,6 +14,12 @@ datasource db {
 // ENUMS
 // ============================================================================
 
+enum ReviewReason {
+  PUBLISH_REVIEW
+  REPORT_THRESHOLD
+  OPERATOR_SUSPENSION
+}
+
 enum CharacterStatus {
   DRAFT
   IN_REVIEW
@@ -183,6 +189,12 @@ model Character {
   accessLevel     AccessLevel     @default(FREE) @map("access_level")
   visibility      Visibility      @default(PUBLIC)
   status          CharacterStatus @default(DRAFT)
+  // Why the character is IN_REVIEW. IN_REVIEW alone cannot say whether a
+  // character was pulled in by reports (restorable once they are dismissed),
+  // submitted for review and never yet live (must not be auto-published), or
+  // taken down by an operator (only an operator lifts it). NULL is the safe
+  // default: an unstamped row is never restored automatically.
+  reviewReason    ReviewReason?   @map("review_reason")
 
   // Stats (denormalized for performance)
   totalMessages   Int             @default(0) @map("total_messages")

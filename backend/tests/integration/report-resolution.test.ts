@@ -147,4 +147,116 @@ describe('report resolutions are carried out', () => {
     expect((await prisma.report.findUniqueOrThrow({ where: { id: report.id } })).status).toBe('PENDING');
   });
 
+  it('puts a brigaded character back online when the last report is dismissed', async () => {
+    const creator = await makeUser({ isCreator: true });
+    const character = await makeCharacter(creator);
+
+    // Through the real report endpoint, so the threshold promotion actually
+    // runs and stamps the reason it depends on.
+    const reports = [];
+    for (let i = 0; i < 3; i += 1) {
+      const reporter = await makeUser();
+      await request(app)
+        .post(`${API}/characters/${character.id}/report`)
+        .set('Authorization', await authHeader(reporter))
+        .send({ category: 'spam', description: `report ${i}` });
+    }
+    reports.push(...(await prisma.report.findMany({ where: { characterId: character.id } })));
+    expect(reports).toHaveLength(3);
+
+    const held = await prisma.character.findUniqueOrThrow({ where: { id: character.id } });
+    expect(held.status).toBe('IN_REVIEW');
+    expect(held.reviewReason).toBe('REPORT_THRESHOLD');
+
+    const { resolve } = await asOperator();
+    for (const r of reports) {
+      expect((await resolve(r.id, 'DISMISSED')).status).toBe(200);
+    }
+
+    const after = await prisma.character.findUniqueOrThrow({ where: { id: character.id } });
+    expect(after.status).toBe('PUBLISHED');
+    expect(after.reviewReason).toBeNull();
+  });
+
+  it('leaves it dark while any report is still pending', async () => {
+    const creator = await makeUser({ isCreator: true });
+    const character = await makeCharacter(creator);
+
+    for (let i = 0; i < 3; i += 1) {
+      const reporter = await makeUser();
+      await request(app)
+        .post(`${API}/characters/${character.id}/report`)
+        .set('Authorization', await authHeader(reporter))
+        .send({ category: 'spam', description: `report ${i}` });
+    }
+    const reports = await prisma.report.findMany({ where: { characterId: character.id } });
+
+    const { resolve } = await asOperator();
+    await resolve(reports[0]!.id, 'DISMISSED');
+    await resolve(reports[1]!.id, 'DISMISSED');
+
+    expect((await prisma.character.findUniqueOrThrow({ where: { id: character.id } })).status).toBe(
+      'IN_REVIEW',
+    );
+  });
+
+  it('never publishes a character that was never live', async () => {
+    const creator = await makeUser({ isCreator: true });
+    const character = await makeCharacter(creator);
+    // REQUIRE_CHARACTER_REVIEW is parsed once at module load and the harness
+    // cannot set it, so the row that flag would produce is built directly.
+    await prisma.character.update({
+      where: { id: character.id },
+      data: { status: 'IN_REVIEW', reviewReason: 'PUBLISH_REVIEW' },
+    });
+
+    const reporter = await makeUser();
+    const report = await prisma.report.create({
+      data: { reporterId: reporter.id, characterId: character.id, reason: 'spam' },
+    });
+
+    const { resolve } = await asOperator();
+    expect((await resolve(report.id, 'DISMISSED')).status).toBe(200);
+
+    const after = await prisma.character.findUniqueOrThrow({ where: { id: character.id } });
+    expect(after.status).toBe('IN_REVIEW');
+    expect(after.reviewReason).toBe('PUBLISH_REVIEW');
+  });
+
+  it('does not restore a character its creator rewrote while it was held', async () => {
+    const creator = await makeUser({ isCreator: true });
+    const character = await makeCharacter(creator);
+
+    for (let i = 0; i < 3; i += 1) {
+      const reporter = await makeUser();
+      await request(app)
+        .post(`${API}/characters/${character.id}/report`)
+        .set('Authorization', await authHeader(reporter))
+        .send({ category: 'spam', description: `report ${i}` });
+    }
+    expect((await prisma.character.findUniqueOrThrow({ where: { id: character.id } })).status).toBe(
+      'IN_REVIEW',
+    );
+
+    // The revert-to-DRAFT guard only fires on PUBLISHED, so this edit lands
+    // silently: the content that was reported is no longer the content here.
+    const edited = await request(app)
+      .put(`${API}/characters/${character.id}`)
+      .set('Authorization', await authHeader(creator))
+      .send({
+        systemPrompt:
+          'You are something else entirely now. This rewrite replaces the persona that ' +
+          'was reported, so nobody has reviewed what this character actually says.',
+      });
+    expect(edited.status).toBe(200);
+
+    const { resolve } = await asOperator();
+    for (const r of await prisma.report.findMany({ where: { characterId: character.id } })) {
+      await resolve(r.id, 'DISMISSED');
+    }
+
+    const after = await prisma.character.findUniqueOrThrow({ where: { id: character.id } });
+    expect(after.status).toBe('IN_REVIEW');
+    expect(after.reviewReason).toBeNull();
+  });
 });

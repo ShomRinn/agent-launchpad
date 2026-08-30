@@ -643,21 +643,31 @@ router.put(
 
       // If character is published and critical fields change, revert to draft
       const criticalFields = ['systemPrompt', 'isAdult', 'hasVoice', 'hasPhoto'] as const;
+      const hasCriticalChange = criticalFields.some(
+        (field) => data[field] !== undefined && data[field] !== (character as Record<string, unknown>)[field]
+      );
+
       let statusOverride: CharacterStatus | undefined;
-      if (character.status === CharacterStatus.PUBLISHED) {
-        const hasCriticalChange = criticalFields.some(
-          (field) => data[field] !== undefined && data[field] !== (character as Record<string, unknown>)[field]
-        );
-        if (hasCriticalChange) {
-          statusOverride = CharacterStatus.DRAFT;
-        }
+      if (character.status === CharacterStatus.PUBLISHED && hasCriticalChange) {
+        statusOverride = CharacterStatus.DRAFT;
       }
+
+      // A critical edit while the character is held in review means the
+      // content that was reported is no longer the content on the row, so the
+      // automatic restore must not fire. Clearing the reason leaves it
+      // IN_REVIEW — still unpublishable by the creator, still in the queue,
+      // but now something an operator has to look at. Deliberately not a
+      // revert to DRAFT: DRAFT is on the publish allowlist, which would hand
+      // the creator a way out of review.
+      const clearsReportReview =
+        character.status === CharacterStatus.IN_REVIEW && hasCriticalChange;
 
       const updated = await prisma.character.update({
         where: { id },
         data: {
           ...data,
           ...(statusOverride ? { status: statusOverride } : {}),
+          ...(clearsReportReview ? { reviewReason: null } : {}),
         },
       });
 
@@ -820,6 +830,9 @@ router.post(
         where: { id },
         data: {
           status: nextStatus,
+          // Cleared on the PUBLISHED branch: a stale marker left on a live row
+          // would later be read as the truth about why it is in review.
+          reviewReason: nextStatus === CharacterStatus.IN_REVIEW ? 'PUBLISH_REVIEW' : null,
           publishedAt: character.publishedAt ?? new Date(),
         },
       });
@@ -1024,7 +1037,11 @@ router.post('/:id/report', authenticateJwt, async (req: Request<{ id: string }>,
     if (pendingReports >= env.REPORTS_BEFORE_REVIEW) {
       const { count } = await prisma.character.updateMany({
         where: { id, status: 'PUBLISHED' },
-        data: { status: 'IN_REVIEW' },
+        // Stamped so dismissing the reports can put it back. Without a reason
+        // recorded here, a brigade takes a character dark permanently: the
+        // operator dismisses every report as bogus and IN_REVIEW cannot tell
+        // "pulled in by reports" from "never reviewed".
+        data: { status: 'IN_REVIEW', reviewReason: 'REPORT_THRESHOLD' },
       });
       if (count > 0) {
         logger.warn(
