@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import { prisma } from '../utils/db.js';
+import { redis } from '../utils/redis.js';
 import { decrypt } from '../utils/encryption.js';
 import { characterWebhookSecret, verifySecretToken } from '../utils/webhook-secret.js';
 import { miniAppButton } from '../utils/mini-app-link.js';
@@ -139,6 +140,9 @@ interface ProcessedResult {
 // ============================================================================
 
 class MessageHandlerService {
+  /** Telegram's retry schedule spans minutes; outlive it comfortably. */
+  private static readonly UPDATE_DEDUPE_TTL_SECONDS = 3600;
+
   // Per-(characterId, telegramUserId) serialization. When a user fires off
   // several messages back-to-back, the streaming-edit calls used to interleave
   // — the two in-flight LLM replies would each post draft frames to the same
@@ -152,6 +156,16 @@ class MessageHandlerService {
    */
   async handleUpdate(characterId: string, update: TgUpdate): Promise<void> {
     try {
+      // Telegram retries an update until it gets a 200, and the route ACKs
+      // before processing — so a dropped response, a restart, or a slow reply
+      // replays the whole thing: another LLM call, another energy charge,
+      // another photo billed to Replicate. update_id was previously only
+      // logged. SET NX makes the first delivery win and the rest no-ops.
+      if (!(await this.claimUpdate(characterId, update.update_id))) {
+        logger.debug({ characterId, updateId: update.update_id }, 'Duplicate update, skipping');
+        return;
+      }
+
       // Payment updates — forward to payment service
       if (update.pre_checkout_query) {
         await paymentService.handlePreCheckoutQuery(update.pre_checkout_query);
@@ -188,6 +202,31 @@ class MessageHandlerService {
     } catch (error) {
       logger.error({ error, characterId, updateId: update.update_id }, 'Error handling update');
       analyticsService.trackError(characterId).catch(() => {});
+    }
+  }
+
+  /**
+   * Claim an update id so it is processed exactly once.
+   *
+   * Returns false when this delivery has already been claimed. The window is
+   * generous because Telegram's own retry schedule spans minutes.
+   */
+  private async claimUpdate(characterId: string, updateId: number | undefined): Promise<boolean> {
+    if (typeof updateId !== 'number') return true;
+
+    try {
+      const claimed = await redis.set(
+        `update:${characterId}:${updateId}`,
+        '1',
+        'EX',
+        MessageHandlerService.UPDATE_DEDUPE_TTL_SECONDS,
+        'NX',
+      );
+      return claimed === 'OK';
+    } catch (error) {
+      // Never let a Redis blip drop a real message — fail open.
+      logger.warn({ error, characterId, updateId }, 'Update dedupe unavailable, processing anyway');
+      return true;
     }
   }
 

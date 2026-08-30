@@ -5,19 +5,48 @@ import { sendError, ErrorCodes } from '../utils/response.js';
 import { redis } from '../utils/redis.js';
 import { CacheKeys } from '../services/cache/keys.js';
 import { createChildLogger } from '../utils/logger.js';
+import { verifyToken } from '../utils/jwt.js';
 
 const logger = createChildLogger('rate-limit');
+
+/**
+ * Telegram delivers every character bot's updates to this process, all from a
+ * small set of Telegram IPs. Counting those against the same per-IP bucket as
+ * browser traffic throttles the entire bot fleet as soon as it is busy. The
+ * webhooks authenticate with a per-character HMAC secret and are rate-limited
+ * upstream by Telegram itself.
+ */
+function isTelegramWebhook(req: Request): boolean {
+  return req.path.startsWith('/api/v1/bots/webhook/') || req.path === '/api/v1/payments/webhook';
+}
+
+/**
+ * Identify the caller for rate limiting.
+ *
+ * This runs before authenticateJwt, so `req.user` is not populated yet. It
+ * used to read `req.telegramUserId`, a field nothing in the codebase ever
+ * assigns — so every request fell through to the IP, and all users behind one
+ * NAT (or the whole test suite) shared a single 100/60s bucket.
+ *
+ * Verifying the bearer token here is just an HMAC check, and it gives a real
+ * per-user key. Anonymous traffic still falls back to the IP.
+ */
+function rateLimitKey(req: Request): string {
+  const header = req.headers.authorization;
+  if (header?.startsWith('Bearer ')) {
+    const payload = verifyToken(header.slice(7));
+    if (payload?.userId) return `user:${payload.userId}`;
+  }
+  return `ip:${req.ip ?? 'unknown'}`;
+}
 
 export const globalRateLimiter = rateLimit({
   windowMs: env.RATE_LIMIT_WINDOW_MS,
   max: env.RATE_LIMIT_MAX_REQUESTS,
   standardHeaders: true,
   legacyHeaders: false,
-  keyGenerator: (req: Request): string => {
-    // Use Telegram user ID if available, otherwise IP
-    const telegramId = (req as Request & { telegramUserId?: string }).telegramUserId;
-    return telegramId ?? req.ip ?? 'unknown';
-  },
+  skip: isTelegramWebhook,
+  keyGenerator: rateLimitKey,
   handler: (_req: Request, res: Response): void => {
     sendError(res, ErrorCodes.RATE_LIMITED, 'Too many requests, please try again later', 429);
   },
@@ -34,6 +63,21 @@ export const authRateLimiter = rateLimit({
   },
   handler: (_req: Request, res: Response): void => {
     sendError(res, ErrorCodes.RATE_LIMITED, 'Too many auth attempts, please try again later', 429);
+  },
+});
+
+/**
+ * The voice routes are unauthenticated and call a metered TTS provider on a
+ * cache miss, so they need their own much tighter bucket than the global one.
+ */
+export const voiceRateLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: rateLimitKey,
+  handler: (_req: Request, res: Response): void => {
+    sendError(res, ErrorCodes.RATE_LIMITED, 'Too many voice requests, please try again later', 429);
   },
 });
 

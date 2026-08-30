@@ -6,6 +6,7 @@ import { prisma } from '../../utils/db.js';
 import { ttsService } from '../../services/tts.service.js';
 import { createChildLogger } from '../../utils/logger.js';
 import { sendError, ErrorCodes } from '../../utils/response.js';
+import { voiceRateLimiter } from '../../middleware/rateLimit.js';
 
 const logger = createChildLogger('voice-preview');
 const router: IRouter = Router();
@@ -43,7 +44,7 @@ const ALLOWED_STYLES = new Set([
   'sam',
 ]);
 
-router.get('/voice-preview/:voiceStyle', async (req: Request, res: Response) => {
+router.get('/voice-preview/:voiceStyle', voiceRateLimiter, async (req: Request, res: Response) => {
   const voiceStyleRaw = req.params.voiceStyle;
   const voiceStyle = (typeof voiceStyleRaw === 'string' ? voiceStyleRaw : '').toLowerCase();
 
@@ -98,7 +99,7 @@ router.get('/voice-preview/:voiceStyle', async (req: Request, res: Response) => 
 // Welcome-message TTS preview for the character detail page. Cached per
 // (characterId, welcomeMessage hash) so editing the welcome message produces
 // a fresh sample, but repeated playbacks don't re-bill the TTS provider.
-router.get('/characters/:id/welcome-voice', async (req: Request, res: Response) => {
+router.get('/characters/:id/welcome-voice', voiceRateLimiter, async (req: Request, res: Response) => {
   const idParam = req.params.id;
   const characterId = typeof idParam === 'string' ? idParam : '';
   if (!characterId) {
@@ -113,10 +114,14 @@ router.get('/characters/:id/welcome-voice', async (req: Request, res: Response) 
 
   const character = await prisma.character.findUnique({
     where: { id: characterId },
-    select: { hasVoice: true, voiceStyle: true, welcomeMessage: true, status: true },
+    select: { hasVoice: true, voiceStyle: true, welcomeMessage: true, status: true, visibility: true },
   });
 
-  if (!character || character.status === 'DELETED') {
+  // PUBLISHED only. This route is unauthenticated and calls a metered TTS
+  // provider on a cache miss, so serving DRAFT or PRIVATE characters both
+  // leaked unpublished content and let anyone bill the platform for it by
+  // walking character ids.
+  if (!character || character.status !== 'PUBLISHED' || character.visibility !== 'PUBLIC') {
     sendError(res, ErrorCodes.NOT_FOUND, 'Character not found', 404);
     return;
   }
