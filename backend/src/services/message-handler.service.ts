@@ -516,7 +516,9 @@ class MessageHandlerService {
             characterId,
             userId: user.id,
             source: energyResult.source,
-            energyConsumed: totalCost,
+            // Only the paid portion earns — a spend can straddle the free
+            // daily allowance and the paid pool.
+            energyConsumed: energyResult.paidAmount,
             apiCostUsd: llmCostUsd + ttsCostUsd,
           })
           .catch((err) => logger.error({ err }, 'Failed to attribute message revenue'));
@@ -1294,7 +1296,8 @@ class MessageHandlerService {
           characterId: character.characterId,
           userId: user.id,
           source: energyResult.source,
-          energyConsumed: costEnergy,
+          // Paid portion only — see the text path.
+          energyConsumed: energyResult.paidAmount,
           apiCostUsd: env.COST_PER_IMAGE_GENERATION,
         })
         .catch((err) => logger.error({ err }, 'Failed to attribute photo revenue'));

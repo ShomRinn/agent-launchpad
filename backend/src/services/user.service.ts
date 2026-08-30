@@ -305,10 +305,16 @@ class UserService {
     success: boolean;
     remainingDaily: number;
     remainingBonus: number;
+    /** Portion of the spend drawn from the paid pool. 0 for a free message. */
+    paidAmount: number;
   }> {
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return { success: false, remainingDaily: 0, remainingBonus: 0, paidAmount: 0 };
+    }
+
     const user = await this.getUserById(userId);
     if (!user) {
-      return { success: false, remainingDaily: 0, remainingBonus: 0 };
+      return { success: false, remainingDaily: 0, remainingBonus: 0, paidAmount: 0 };
     }
 
     // Reset energy if needed
@@ -316,68 +322,64 @@ class UserService {
       await this.resetDailyEnergy(userId);
       const refreshedUser = await prisma.user.findUnique({ where: { id: userId } });
       if (!refreshedUser) {
-        return { success: false, remainingDaily: 0, remainingBonus: 0 };
+        return { success: false, remainingDaily: 0, remainingBonus: 0, paidAmount: 0 };
       }
       Object.assign(user, refreshedUser);
     }
 
     const dailyLimit = user.isPlus ? PLUS_DAILY_ENERGY : DAILY_FREE_ENERGY;
-    const dailyRemaining = dailyLimit - user.dailyEnergyUsed;
+    const dailyRemaining = Math.max(0, dailyLimit - user.dailyEnergyUsed);
 
-    if (dailyRemaining >= amount) {
-      // Atomic: only increment if dailyEnergyUsed hasn't exceeded limit since we read
-      const { count } = await prisma.user.updateMany({
-        where: {
-          id: userId,
-          dailyEnergyUsed: { lte: dailyLimit - amount },
-        },
-        data: {
-          dailyEnergyUsed: { increment: amount },
-        },
-      });
+    // Spend the free daily allowance first, then take the remainder from the
+    // paid pool. The two used to be exclusive branches — `dailyRemaining >=
+    // amount` else `bonusEnergy >= amount` — while the affordability gate
+    // summed them. Voice costs 30 and daily caps at 10/20, so a user holding
+    // 20-29 bonus passed the gate and then failed the spend entirely, and
+    // because energy is charged after delivery and the failure only logged,
+    // their balance never moved again: free voice and free chat, forever.
+    const fromDaily = Math.min(dailyRemaining, amount);
+    const fromBonus = amount - fromDaily;
 
-      if (count === 0) {
-        // Race lost — someone else consumed the energy
-        return { success: false, remainingDaily: 0, remainingBonus: user.bonusEnergy };
-      }
-
-      await this.invalidateUserCache(userId);
-
+    if (fromBonus > user.bonusEnergy) {
       return {
-        success: true,
-        remainingDaily: dailyRemaining - amount,
-        remainingBonus: user.bonusEnergy,
-      };
-    } else if (user.bonusEnergy >= amount) {
-      // Atomic: only decrement if bonusEnergy is still sufficient
-      const { count } = await prisma.user.updateMany({
-        where: {
-          id: userId,
-          bonusEnergy: { gte: amount },
-        },
-        data: {
-          bonusEnergy: { decrement: amount },
-        },
-      });
-
-      if (count === 0) {
-        return { success: false, remainingDaily: dailyRemaining, remainingBonus: 0 };
-      }
-
-      await this.invalidateUserCache(userId);
-
-      return {
-        success: true,
+        success: false,
         remainingDaily: dailyRemaining,
-        remainingBonus: user.bonusEnergy - amount,
+        remainingBonus: user.bonusEnergy,
+        paidAmount: 0,
       };
     }
 
-    // Not enough energy
+    // One conditional update across both columns, so a concurrent spend can
+    // only make this a no-op — never a partial debit of one pool.
+    const { count } = await prisma.user.updateMany({
+      where: {
+        id: userId,
+        dailyEnergyUsed: { lte: dailyLimit - fromDaily },
+        bonusEnergy: { gte: fromBonus },
+      },
+      data: {
+        ...(fromDaily > 0 ? { dailyEnergyUsed: { increment: fromDaily } } : {}),
+        ...(fromBonus > 0 ? { bonusEnergy: { decrement: fromBonus } } : {}),
+      },
+    });
+
+    if (count === 0) {
+      // Lost the race — the row moved between the read and the update.
+      return {
+        success: false,
+        remainingDaily: dailyRemaining,
+        remainingBonus: user.bonusEnergy,
+        paidAmount: 0,
+      };
+    }
+
+    await this.invalidateUserCache(userId);
+
     return {
-      success: false,
-      remainingDaily: dailyRemaining,
-      remainingBonus: user.bonusEnergy,
+      success: true,
+      remainingDaily: dailyRemaining - fromDaily,
+      remainingBonus: user.bonusEnergy - fromBonus,
+      paidAmount: fromBonus,
     };
   }
 

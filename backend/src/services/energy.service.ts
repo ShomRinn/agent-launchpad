@@ -29,6 +29,11 @@ export interface EnergyUsageResult {
   success: boolean;
   source: 'character' | 'daily' | 'bonus';
   amountUsed: number;
+  /**
+   * Portion of `amountUsed` drawn from paid pools. Only this part generates
+   * revenue — a spend can straddle the free daily allowance and paid bonus.
+   */
+  paidAmount: number;
   remainingCharacterEnergy: number;
   remainingDailyEnergy: number;
   remainingBonusEnergy: number;
@@ -142,6 +147,7 @@ class EnergyService {
         success: false,
         source: 'daily',
         amountUsed: 0,
+        paidAmount: 0,
         remainingCharacterEnergy: 0,
         remainingDailyEnergy: 0,
         remainingBonusEnergy: 0,
@@ -154,6 +160,7 @@ class EnergyService {
         success: false,
         source: 'daily',
         amountUsed: 0,
+        paidAmount: 0,
         remainingCharacterEnergy: balance.characterEnergy,
         remainingDailyEnergy: balance.dailyEnergyRemaining,
         remainingBonusEnergy: balance.bonusEnergy,
@@ -182,6 +189,7 @@ class EnergyService {
           success: true,
           source: 'character',
           amountUsed: amount,
+          paidAmount: amount,
           remainingCharacterEnergy: balance.characterEnergy - amount,
           remainingDailyEnergy: balance.dailyEnergyRemaining,
           remainingBonusEnergy: balance.bonusEnergy,
@@ -190,46 +198,33 @@ class EnergyService {
       // Race lost — fall through to daily energy
     }
 
-    // 2. Try daily energy
-    if (balance.dailyEnergyRemaining >= amount) {
-      const result = await userService.useDailyEnergy(userId, amount);
+    // 2. Daily + bonus. userService.useDailyEnergy spends the free allowance
+    //    first and takes the remainder from the paid pool, so this is a single
+    //    call rather than two exclusive branches — which is what let a spend
+    //    the gate had already approved fail outright.
+    const result = await userService.useDailyEnergy(userId, amount);
 
-      if (result.success) {
-        await this.invalidateCache(userId, characterId);
+    if (result.success) {
+      await this.invalidateCache(userId, characterId);
 
-        return {
-          success: true,
-          source: 'daily',
-          amountUsed: amount,
-          remainingCharacterEnergy: balance.characterEnergy,
-          remainingDailyEnergy: result.remainingDaily,
-          remainingBonusEnergy: result.remainingBonus,
-        };
-      }
-    }
-
-    // 3. Try bonus energy (already handled in useDailyEnergy as fallback)
-    if (balance.bonusEnergy >= amount) {
-      const result = await userService.useDailyEnergy(userId, amount);
-
-      if (result.success) {
-        await this.invalidateCache(userId, characterId);
-
-        return {
-          success: true,
-          source: 'bonus',
-          amountUsed: amount,
-          remainingCharacterEnergy: balance.characterEnergy,
-          remainingDailyEnergy: result.remainingDaily,
-          remainingBonusEnergy: result.remainingBonus,
-        };
-      }
+      return {
+        success: true,
+        // 'daily' means the message was free. Any paid energy at all makes it
+        // billable, and `paidAmount` says how much.
+        source: result.paidAmount > 0 ? 'bonus' : 'daily',
+        amountUsed: amount,
+        paidAmount: result.paidAmount,
+        remainingCharacterEnergy: balance.characterEnergy,
+        remainingDailyEnergy: result.remainingDaily,
+        remainingBonusEnergy: result.remainingBonus,
+      };
     }
 
     return {
       success: false,
       source: 'daily',
       amountUsed: 0,
+      paidAmount: 0,
       remainingCharacterEnergy: balance.characterEnergy,
       remainingDailyEnergy: balance.dailyEnergyRemaining,
       remainingBonusEnergy: balance.bonusEnergy,
