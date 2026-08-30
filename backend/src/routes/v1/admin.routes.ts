@@ -5,6 +5,7 @@ import { authenticateJwt, requireAdmin } from '../../middleware/telegramAuth.js'
 import { analyticsService } from '../../services/analytics.service.js';
 import { botRunner } from '../../services/bot-runner.service.js';
 import { createChildLogger } from '../../utils/logger.js';
+import { parseLimit, parsePage } from '../../utils/pagination.js';
 
 const logger = createChildLogger('admin-routes');
 const router: IRouter = Router();
@@ -52,8 +53,8 @@ router.get('/stats', async (_req: Request, res: Response) => {
  */
 router.get('/users', async (req: Request, res: Response) => {
   try {
-    const page = Math.max(1, Number(req.query.page ?? 1));
-    const limit = Math.min(100, Math.max(1, Number(req.query.limit ?? 50)));
+    const page = parsePage(req.query.page);
+    const limit = parseLimit(req.query.limit, { def: 50, max: 100 });
     const search = req.query.search as string | undefined;
     const filter = req.query.filter as string | undefined;
 
@@ -174,7 +175,7 @@ router.post('/users/:id/unban', async (req: Request<{ id: string }>, res: Respon
  */
 router.get('/characters/queue', async (req: Request, res: Response) => {
   try {
-    const limit = Math.min(50, Number(req.query.limit ?? 20));
+    const limit = parseLimit(req.query.limit, { def: 20, max: 50 });
 
     const characters = await prisma.character.findMany({
       where: { status: 'IN_REVIEW' },
@@ -336,8 +337,8 @@ router.post('/characters/:id/suspend', async (req: Request<{ id: string }>, res:
  */
 router.get('/reports', async (req: Request, res: Response) => {
   try {
-    const page = Math.max(1, Number(req.query.page ?? 1));
-    const limit = Math.min(50, Number(req.query.limit ?? 20));
+    const page = parsePage(req.query.page);
+    const limit = parseLimit(req.query.limit, { def: 20, max: 50 });
     const status = req.query.status as string | undefined;
 
     const where: Record<string, unknown> = { action: 'REPORT' };
@@ -464,8 +465,8 @@ router.post('/creators/:id/verify', async (req: Request<{ id: string }>, res: Re
  */
 router.get('/audit-log', async (req: Request, res: Response) => {
   try {
-    const page = Math.max(1, Number(req.query.page ?? 1));
-    const limit = Math.min(100, Number(req.query.limit ?? 50));
+    const page = parsePage(req.query.page);
+    const limit = parseLimit(req.query.limit, { def: 50, max: 100 });
 
     const [logs, total] = await Promise.all([
       prisma.auditLog.findMany({

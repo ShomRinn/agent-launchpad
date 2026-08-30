@@ -3,6 +3,7 @@ import { sendSuccess, sendError, ErrorCodes } from '../../utils/response.js';
 import { authenticateJwt } from '../../middleware/telegramAuth.js';
 import { revenueService, RevenueError } from '../../services/revenue.service.js';
 import { createChildLogger } from '../../utils/logger.js';
+import { parseLimit, parseOffset } from '../../utils/pagination.js';
 
 const logger = createChildLogger('creators-routes');
 const router: IRouter = Router();
@@ -59,8 +60,8 @@ router.get(
     if (!requireCreator(req, res)) return;
 
     try {
-      const limit = Math.min(parseInt(req.query.limit as string) || 20, 50);
-      const offset = parseInt(req.query.offset as string) || 0;
+      const limit = parseLimit(req.query.limit, { def: 20, max: 50 });
+      const offset = parseOffset(req.query.offset);
 
       const earnings = await revenueService.getCharacterEarnings(req.user!.id, {
         limit,
@@ -85,7 +86,7 @@ router.get(
     if (!requireCreator(req, res)) return;
 
     try {
-      const limit = Math.min(parseInt(req.query.limit as string) || 20, 100);
+      const limit = parseLimit(req.query.limit, { def: 20, max: 100 });
       const cursor = req.query.cursor as string | undefined;
 
       const result = await revenueService.getEarningsHistory(
@@ -137,7 +138,7 @@ router.get(
     if (!requireCreator(req, res)) return;
 
     try {
-      const limit = Math.min(parseInt(req.query.limit as string) || 20, 50);
+      const limit = parseLimit(req.query.limit, { def: 20, max: 50 });
       const withdrawals = await revenueService.getWithdrawals(req.user!.id, limit);
 
       sendSuccess(res, { withdrawals });

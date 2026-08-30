@@ -6,6 +6,7 @@ import { validate } from '../../middleware/validate.js';
 import { authenticateJwt, optionalAuth } from '../../middleware/telegramAuth.js';
 import { createChildLogger } from '../../utils/logger.js';
 import { characterCache } from '../../services/cache/character.cache.js';
+import { parseLimit, parsePage } from '../../utils/pagination.js';
 
 const logger = createChildLogger('reviews-routes');
 const router: IRouter = Router();
@@ -160,8 +161,8 @@ router.get(
   async (req: Request<{ id: string }>, res: Response) => {
     try {
       const characterId = req.params.id;
-      const page = Math.max(1, Number(req.query.page ?? 1));
-      const limit = Math.min(50, Math.max(1, Number(req.query.limit ?? 20)));
+      const page = parsePage(req.query.page);
+      const limit = parseLimit(req.query.limit, { def: 20, max: 50 });
       const sort = (req.query.sort as string) ?? 'newest';
 
       const orderBy =

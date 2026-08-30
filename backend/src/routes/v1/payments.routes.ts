@@ -10,6 +10,7 @@ import { createChildLogger } from '../../utils/logger.js';
 import type { TgPreCheckoutQuery, TgSuccessfulPayment } from '../../utils/telegram-bot.js';
 import { mainBotWebhookSecret, verifySecretToken } from '../../utils/webhook-secret.js';
 import { asyncHandler } from '../../middleware/asyncHandler.js';
+import { parseLimit } from '../../utils/pagination.js';
 
 const logger = createChildLogger('payments-routes');
 const router: IRouter = Router();
@@ -255,7 +256,7 @@ router.get(
   async (req: Request, res: Response) => {
     try {
       const userId = req.user!.id;
-      const limit = Math.min(parseInt(req.query.limit as string) || 20, 100);
+      const limit = parseLimit(req.query.limit, { def: 20, max: 100 });
       const cursor = req.query.cursor as string | undefined;
 
       // Expire stale pending invoices before returning history

@@ -7,6 +7,7 @@ import { authenticateJwt } from '../../middleware/telegramAuth.js';
 import { userService, DAILY_FREE_ENERGY, PLUS_DAILY_ENERGY } from '../../services/user.service.js';
 import { energyService } from '../../services/energy.service.js';
 import { createChildLogger } from '../../utils/logger.js';
+import { parseLimit, parsePage } from '../../utils/pagination.js';
 
 const logger = createChildLogger('users-routes');
 const router: IRouter = Router();
@@ -26,10 +27,10 @@ const becomeCreatorSchema = z.object({
   bio: z.string().min(10).max(500),
 });
 
-type PaginationQuery = {
-  page?: number;
-  limit?: number;
-};
+// NOTE: express query values are always strings (or arrays). Casting them to
+// `{ page?: number; limit?: number }` was a lie that reached Prisma as
+// `take: "20"` and 500'd on any explicit ?limit=. Use the parsers in
+// utils/pagination.ts instead.
 
 /**
  * GET /api/v1/users/me/profile
@@ -297,9 +298,8 @@ router.get('/me/favorites', async (req: Request, res: Response) => {
       return;
     }
 
-    const query = req.query as unknown as PaginationQuery;
-    const page = query.page ?? 1;
-    const limit = query.limit ?? 20;
+    const page = parsePage(req.query.page);
+    const limit = parseLimit(req.query.limit, { def: 20, max: 100 });
 
     const result = await userService.getUserFavorites(req.user.id, page, limit);
 
@@ -325,9 +325,8 @@ router.get('/me/transactions', async (req: Request, res: Response) => {
       return;
     }
 
-    const query = req.query as unknown as PaginationQuery;
-    const page = query.page ?? 1;
-    const limit = query.limit ?? 20;
+    const page = parsePage(req.query.page);
+    const limit = parseLimit(req.query.limit, { def: 20, max: 100 });
     const skip = (page - 1) * limit;
 
     const [transactions, total] = await Promise.all([
@@ -436,8 +435,8 @@ router.get('/me/energy-prices', async (_req: Request, res: Response) => {
  */
 router.get('/me/history', async (req: Request, res: Response) => {
   try {
-    const page = Math.max(1, Number(req.query.page ?? 1));
-    const limit = Math.min(50, Math.max(1, Number(req.query.limit ?? 20)));
+    const page = parsePage(req.query.page);
+    const limit = parseLimit(req.query.limit, { def: 20, max: 50 });
     const skip = (page - 1) * limit;
 
     // Get distinct characters the user has interacted with, ordered by most recent

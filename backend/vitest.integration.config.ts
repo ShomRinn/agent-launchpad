@@ -47,6 +47,10 @@ export default defineConfig({
       TELEGRAM_BOT_TOKEN: '111111:TEST-MAIN-BOT-TOKEN',
       JWT_SECRET: 'test-jwt-secret-value-at-least-32-chars-long',
       ADMIN_TELEGRAM_IDS: '900001',
+      // The suite drives hundreds of requests from one address. The global
+      // limiter is keyed by IP (see C4), so the default 100/60s throttles the
+      // tests themselves.
+      RATE_LIMIT_MAX_REQUESTS: '100000',
       LOG_LEVEL: 'fatal',
     },
   },

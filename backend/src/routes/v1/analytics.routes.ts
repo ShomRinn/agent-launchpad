@@ -4,6 +4,7 @@ import { authenticateJwt, optionalAuth } from '../../middleware/telegramAuth.js'
 import { analyticsService } from '../../services/analytics.service.js';
 import { prisma } from '../../utils/db.js';
 import { createChildLogger } from '../../utils/logger.js';
+import { parseLimit } from '../../utils/pagination.js';
 
 const logger = createChildLogger('analytics-routes');
 const router: IRouter = Router();
@@ -64,7 +65,7 @@ router.get('/characters/:id/analytics', authenticateJwt, async (req: Request<{ i
 router.get('/characters/:id/analytics/activity', authenticateJwt, async (req: Request<{ id: string }>, res: Response) => {
   try {
     const { id } = req.params;
-    const limit = Math.min(Number(req.query.limit ?? 30), 50);
+    const limit = parseLimit(req.query.limit, { def: 30, max: 50 });
 
     const character = await prisma.character.findUnique({
       where: { id },
@@ -125,7 +126,7 @@ router.get('/characters/:id/analytics/hourly', authenticateJwt, async (req: Requ
 router.get('/characters/:id/analytics/monthly', authenticateJwt, async (req: Request<{ id: string }>, res: Response) => {
   try {
     const { id } = req.params;
-    const months = Math.min(Number(req.query.months ?? 12), 24);
+    const months = parseLimit(req.query.months, { def: 12, max: 24 });
 
     // Verify ownership
     const character = await prisma.character.findUnique({
@@ -161,7 +162,7 @@ router.get('/analytics/top', optionalAuth, async (req: Request, res: Response) =
   try {
     const metric = (req.query.metric as string) ?? 'messages';
     const range = String(req.query.range ?? '7d');
-    const limit = Math.min(Number(req.query.limit ?? 20), 50);
+    const limit = parseLimit(req.query.limit, { def: 20, max: 50 });
 
     const daysMap: Record<string, number> = { '24h': 1, '7d': 7, '30d': 30 };
     const days = daysMap[range] ?? 7;
