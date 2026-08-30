@@ -781,7 +781,14 @@ class PaymentService {
 
     // Cache invalidation happens after commit: doing it inside the transaction
     // could publish a balance that then rolls back.
-    await energyService.invalidateUserEnergy(userId);
+    //
+    // BOTH caches: the credit is a direct `tx.user.update`, so it bypasses
+    // userService and leaves the cached User row (which getEnergyBalance reads
+    // through) holding the pre-purchase bonusEnergy.
+    await Promise.all([
+      energyService.invalidateUserEnergy(userId),
+      userService.invalidateUserCache(userId),
+    ]);
 
     if (characterId) {
       // Note: character.totalRevenue is now incremented per consumed-⚡ via
@@ -929,7 +936,10 @@ class PaymentService {
       });
     });
 
-    await energyService.invalidateUserEnergy(userId);
+    await Promise.all([
+      energyService.invalidateUserEnergy(userId),
+      userService.invalidateUserCache(userId),
+    ]);
 
     analyticsService
       .trackPaymentEvent('platform', userId, 'subscription', payment.total_amount)

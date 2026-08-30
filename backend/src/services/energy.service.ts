@@ -45,13 +45,24 @@ class EnergyService {
    * Get complete energy balance for a user-character pair
    */
   async getEnergyBalance(userId: string, characterId: string): Promise<EnergyBalance | null> {
-    // Try character-specific cache first
-    const cacheKey = CacheKeys.userEnergyForCharacter(userId, characterId);
+    // Keyed on the USER, not the user+character pair.
+    //
+    // The payload is entirely user-global — daily allowance and bonus pool,
+    // with characterEnergy hardcoded to 0. Caching it per character stored the
+    // same numbers under one key per character the user had ever opened, so a
+    // user with 1 energy passed the gate on every one of them and got a free
+    // paid reply from each. It also meant invalidateUserEnergy, which deletes
+    // the user key, cleared a key nothing ever wrote: after topping up, the
+    // bot kept telling a paying customer they were out of energy until the
+    // per-character entries aged out.
+    const cacheKey = CacheKeys.userEnergy(userId);
     const cachedData = await redis.get(cacheKey);
 
     if (cachedData) {
       try {
-        return JSON.parse(cachedData) as EnergyBalance;
+        const cached = JSON.parse(cachedData) as EnergyBalance;
+        // Only the echoed characterId varies between callers.
+        return { ...cached, characterId };
       } catch {
         await redis.del(cacheKey);
       }
@@ -467,11 +478,11 @@ class EnergyService {
   }
 
   private async invalidateCache(userId: string, characterId: string): Promise<void> {
+    // The balance cache lives under the user key, which
+    // energyCache.invalidateUserEnergy deletes. The per-character key is still
+    // used by the UserCharacterEnergy read-through cache, so clear that too.
     await energyCache.invalidateUserEnergy(userId);
     await energyCache.invalidateCharacterEnergy(userId, characterId);
-    // Also invalidate the combined balance cache
-    const cacheKey = CacheKeys.userEnergyForCharacter(userId, characterId);
-    await redis.del(cacheKey);
   }
 }
 

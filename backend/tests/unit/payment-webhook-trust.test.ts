@@ -34,6 +34,7 @@ function installSpies() {
   vi.spyOn(userService, 'getUserByTelegramId').mockResolvedValue(USER as never);
   vi.spyOn(prisma.character, 'update').mockResolvedValue({} as never);
   vi.spyOn(energyService, 'invalidateUserEnergy').mockResolvedValue(undefined as never);
+  vi.spyOn(userService, 'invalidateUserCache').mockResolvedValue(undefined as never);
 
   return {
     credit: vi.spyOn(prisma, '$transaction').mockResolvedValue(undefined as never),
