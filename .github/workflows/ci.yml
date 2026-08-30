@@ -6,22 +6,63 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Deterministic values for anything that reads config at import time.
+  # config/env.ts calls process.exit(1) on a failed parse.
+  NODE_VERSION: '20'
+  PNPM_VERSION: '10.12.1'
+
 jobs:
-  lint-and-typecheck:
+  backend:
     runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: agent_launchpad_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/agent_launchpad_test?schema=public
+      TEST_REDIS_URL: redis://127.0.0.1:6379
 
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-
       - uses: pnpm/action-setup@v4
         with:
-          version: 9
+          version: ${{ env.PNPM_VERSION }}
 
-      - name: Install backend dependencies
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: backend/pnpm-lock.yaml
+
+      - name: Install
         working-directory: ./backend
         run: pnpm install --frozen-lockfile
 
@@ -29,55 +70,95 @@ jobs:
         working-directory: ./backend
         run: pnpm db:generate
 
-      - name: Lint backend
+      - name: Lint
         working-directory: ./backend
         run: pnpm lint
 
-      - name: Type-check backend
+      - name: Type-check src
         working-directory: ./backend
-        run: pnpm tsc --noEmit
+        run: pnpm typecheck
 
-      - name: Install frontend dependencies
-        run: npm install --legacy-peer-deps
+      - name: Type-check tests
+        working-directory: ./backend
+        run: pnpm typecheck:test
 
-      - name: Type-check frontend
-        run: npx tsc --noEmit
+      - name: Unit tests
+        working-directory: ./backend
+        run: pnpm test
 
-  build:
+      # Migrations were never executed by automation before — only
+      # `prisma generate`, with no database in sight.
+      - name: Apply migrations
+        working-directory: ./backend
+        env:
+          DATABASE_URL: ${{ env.TEST_DATABASE_URL }}
+        run: pnpm exec prisma migrate deploy
+
+      # Catches a schema.prisma edit that was never turned into a migration.
+      - name: Migrations match the schema
+        working-directory: ./backend
+        env:
+          DATABASE_URL: ${{ env.TEST_DATABASE_URL }}
+        run: >-
+          pnpm exec prisma migrate diff
+          --from-schema-datasource prisma/schema.prisma
+          --to-schema-datamodel prisma/schema.prisma
+          --exit-code
+
+      - name: Integration tests
+        working-directory: ./backend
+        run: pnpm test:integration
+
+      - name: Build
+        working-directory: ./backend
+        run: pnpm build
+
+  frontend:
     runs-on: ubuntu-latest
-    needs: lint-and-typecheck
 
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-
       - uses: pnpm/action-setup@v4
         with:
-          version: 9
+          version: ${{ env.PNPM_VERSION }}
 
-      - name: Install backend dependencies
-        working-directory: ./backend
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      # Was `npm install --legacy-peer-deps`, which ignored the committed
+      # pnpm lockfile and type-checked against whatever npm resolved that day.
+      - name: Install
         run: pnpm install --frozen-lockfile
 
-      - name: Generate Prisma client
-        working-directory: ./backend
-        run: pnpm db:generate
+      - name: Type-check
+        run: pnpm typecheck
 
-      - name: Build backend
-        working-directory: ./backend
+      - name: Tests
+        run: pnpm test
+
+      # A real gate now: next.config.mjs no longer sets ignoreBuildErrors.
+      - name: Build
         run: pnpm build
 
   docker:
     runs-on: ubuntu-latest
-    needs: build
+    needs: [backend, frontend]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
 
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build Docker image
+      - name: Build API image
         working-directory: ./backend
-        run: docker build -t agent-launchpad-api .
+        run: docker build -t agent-launchpad-api:${{ github.sha }} .
+
+      # The image built fine for months while shipping no prisma CLI, so the
+      # build succeeding is not evidence that it runs.
+      - name: Image can construct a Prisma client
+        run: >-
+          docker run --rm --entrypoint node agent-launchpad-api:${{ github.sha }}
+          -e "require('@prisma/client').PrismaClient && console.log('prisma client ok')"
