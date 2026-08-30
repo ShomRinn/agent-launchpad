@@ -147,8 +147,15 @@ export function useAdminActions() {
 
   return {
     pending,
+    // A resolution now also suspends a character or bans a creator, so the
+    // queue and the user list can both be stale afterwards — not just reports.
     resolveReport: (id: string, action: ReportResolution, note?: string) =>
-      run(id, `/admin/reports/${id}/resolve`, { action, note }, ["/admin/reports", "/admin/stats"]),
+      run(id, `/admin/reports/${id}/resolve`, { action, note }, [
+        "/admin/reports",
+        "/admin/characters",
+        "/admin/users",
+        "/admin/stats",
+      ]),
     approveCharacter: (id: string) =>
       run(id, `/admin/characters/${id}/approve`, undefined, ["/admin/characters", "/admin/stats"]),
     rejectCharacter: (id: string, reason: string) =>

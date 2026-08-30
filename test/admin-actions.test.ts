@@ -5,9 +5,14 @@ import { apiClient } from '@/lib/telegram/api';
 
 /**
  * The operator console's buttons are the only path from "a report exists" to
- * "a report is actioned". The rendering is verified against a live Telegram
- * client; this covers the wiring underneath each button — which endpoint it
- * calls and with what body.
+ * "a report is actioned". This covers the wiring underneath each button —
+ * which endpoint it calls, with what body, and that a refusal surfaces the
+ * server's message rather than being swallowed.
+ *
+ * What the buttons then *do* is covered by
+ * backend/tests/integration/report-resolution.test.ts, which exists because
+ * pressing them for real showed the server was stamping the report and
+ * skipping the action.
  */
 describe('useAdminActions', () => {
   const setup = () => {

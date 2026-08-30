@@ -2,7 +2,7 @@ import { Router, type IRouter, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { prisma } from '../../utils/db.js';
 import { sendSuccess, sendError, ErrorCodes } from '../../utils/response.js';
-import { authenticateJwt, requireAdmin } from '../../middleware/telegramAuth.js';
+import { authenticateJwt, isAdminTelegramId, requireAdmin } from '../../middleware/telegramAuth.js';
 import { validate } from '../../middleware/validate.js';
 import { analyticsService } from '../../services/analytics.service.js';
 import { botRunner } from '../../services/bot-runner.service.js';
@@ -402,28 +402,117 @@ router.get('/reports', async (req: Request, res: Response) => {
 
 /**
  * POST /api/v1/admin/reports/:id/resolve
- * Resolve a report.
+ * Resolve a report, and carry out the resolution.
+ *
+ * This used to stamp the report and stop. An operator pressing "Ban user" got
+ * a report labelled USER_BANNED, the card vanished from the queue, and the
+ * user carried on unbanned — the audit trail asserted an action that never
+ * happened, which is worse than no button at all. Each resolution now does
+ * what it says, in one transaction with the report update, so a failure to
+ * apply it cannot leave the report claiming otherwise.
+ *
+ *   DISMISSED           nothing beyond closing the report
+ *   CONTENT_REMOVED     character -> REJECTED (taken out of the catalog)
+ *   CHARACTER_SUSPENDED character -> PAUSED (same state /suspend uses)
+ *   USER_BANNED         creator banned, and the reported character paused
+ *
+ * PAUSED and REJECTED both stop the bot: message-handler serves PUBLISHED and
+ * DRAFT only.
  */
 router.post('/reports/:id/resolve', validate(resolveReportBody), async (req: Request<{ id: string }>, res: Response) => {
   try {
     const { action, note } = req.body ?? {};
+    const resolution = action ?? 'DISMISSED';
 
-    const report = await prisma.report.findUnique({ where: { id: req.params.id } });
+    const report = await prisma.report.findUnique({
+      where: { id: req.params.id },
+      include: { character: { select: { id: true, name: true, creatorId: true } } },
+    });
 
     if (!report) {
       sendError(res, ErrorCodes.NOT_FOUND, 'Report not found', 404);
       return;
     }
 
-    const resolved = await prisma.report.update({
-      where: { id: report.id },
-      data: {
-        status: 'RESOLVED',
-        resolution: (action ?? 'DISMISSED') as never,
-        resolutionNote: note ?? null,
-        resolvedById: req.user!.id,
-        resolvedAt: new Date(),
-      },
+    // Re-resolving would re-apply the side effects — a second "Ban user" on an
+    // already-closed report would silently re-ban someone an operator had just
+    // unbanned.
+    if (report.status === 'RESOLVED') {
+      sendError(res, ErrorCodes.VALIDATION_ERROR, 'Report is already resolved', 409);
+      return;
+    }
+
+    const creator = await prisma.user.findUnique({
+      where: { id: report.character.creatorId },
+      select: { id: true, telegramId: true, username: true },
+    });
+
+    // One click must never be able to lock every operator out of the console.
+    if (resolution === 'USER_BANNED' && creator && isAdminTelegramId(creator.telegramId)) {
+      sendError(
+        res,
+        ErrorCodes.FORBIDDEN,
+        'That character belongs to an operator. Remove them from ADMIN_TELEGRAM_IDS first.',
+        403,
+      );
+      return;
+    }
+
+    const adminId = req.user!.id;
+    const reason = note?.trim() || `Report resolved as ${resolution}`;
+
+    const resolved = await prisma.$transaction(async (tx) => {
+      const updated = await tx.report.update({
+        where: { id: report.id },
+        data: {
+          status: 'RESOLVED',
+          resolution: resolution as never,
+          resolutionNote: note ?? null,
+          resolvedById: adminId,
+          resolvedAt: new Date(),
+        },
+      });
+
+      const audit = (audAction: string, entityType: string, entityId: string): Promise<unknown> =>
+        tx.auditLog.create({
+          data: {
+            userId: adminId,
+            action: audAction,
+            entityType,
+            entityId,
+            newValue: { reason, reportId: report.id },
+          },
+        });
+
+      if (resolution === 'CONTENT_REMOVED' || resolution === 'CHARACTER_SUSPENDED') {
+        await tx.character.update({
+          where: { id: report.characterId },
+          data: { status: resolution === 'CONTENT_REMOVED' ? 'REJECTED' : 'PAUSED' },
+        });
+        await audit(
+          resolution === 'CONTENT_REMOVED' ? 'REMOVE_CHARACTER' : 'SUSPEND_CHARACTER',
+          'character',
+          report.characterId,
+        );
+      }
+
+      if (resolution === 'USER_BANNED') {
+        // Pause the reported character too: a banned creator whose character
+        // is still PUBLISHED keeps serving users, which is the gap that made
+        // the unapplied ban dangerous rather than merely untidy.
+        await tx.character.update({
+          where: { id: report.characterId },
+          data: { status: 'PAUSED' },
+        });
+        await tx.user.update({
+          where: { id: report.character.creatorId },
+          data: { isBanned: true, banReason: reason },
+        });
+        await audit('BAN_USER', 'user', report.character.creatorId);
+        await audit('SUSPEND_CHARACTER', 'character', report.characterId);
+      }
+
+      return updated;
     });
 
     sendSuccess(res, resolved);

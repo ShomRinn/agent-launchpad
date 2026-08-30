@@ -135,19 +135,33 @@ export function TelegramProvider({
         } catch (e) {
           if (debug) console.warn('[Telegram] retrieveLaunchParams() threw:', e);
         }
-        if (!launchParams) {
+        // A throw here used to mean "not in Telegram", which showed the
+        // Open-in-Telegram wall to people who were already inside Telegram.
+        // The SDK's parser is strict about launch contexts it doesn't
+        // recognise, but the legacy `window.Telegram.WebApp` bridge and the
+        // URL hash still carry that context — the fallbacks further down
+        // already read both. Give up only when no source has initData at all.
+        const bridge = (window as unknown as {
+          Telegram?: { WebApp?: { initData?: string; platform?: string; version?: string } };
+        }).Telegram?.WebApp;
+        let hashHasData = false;
+        try {
+          hashHasData = !!new URLSearchParams(window.location.hash.slice(1)).get('tgWebAppData');
+        } catch { /* malformed hash — treated as absent */ }
+
+        if (!launchParams && !bridge?.initData && !hashHasData) {
           setIsOutsideTelegram(true);
           setIsReady(true);
           return;
         }
 
         if (debug) {
-          console.log('[Telegram] Launch params:', launchParams);
+          console.log('[Telegram] Launch params:', launchParams ?? '(SDK parse failed — using bridge)');
         }
 
         // Set platform and version
-        setPlatform(launchParams.tgWebAppPlatform || 'unknown');
-        setVersion(launchParams.tgWebAppVersion || '0.0');
+        setPlatform(launchParams?.tgWebAppPlatform || bridge?.platform || 'unknown');
+        setVersion(launchParams?.tgWebAppVersion || bridge?.version || '0.0');
 
         // Get init data — try multiple sources in order
         let rawInitDataStr = initData.raw() || null;
