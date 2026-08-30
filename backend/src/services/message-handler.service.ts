@@ -191,6 +191,18 @@ class MessageHandlerService {
         return;
       }
 
+      // Above the callback/message split on purpose: a ban has to cover
+      // messages, commands and inline buttons, and each of those enters
+      // through a different branch below. One gate here covers all three, and
+      // any future branch that resolves a user gets it for free.
+      //
+      // The payment branches above stay above it deliberately — money that has
+      // already moved must still be credited and refunded.
+      const fromId = update.callback_query?.from?.id ?? update.message?.from?.id;
+      if (fromId !== undefined && (await this.refuseIfBanned(characterId, update, fromId))) {
+        return;
+      }
+
       if (update.callback_query) {
         await this.handleCallbackQuery(characterId, update.callback_query);
         return;
@@ -205,6 +217,80 @@ class MessageHandlerService {
     } catch (error) {
       logger.error({ error, characterId, updateId: update.update_id }, 'Error handling update');
       analyticsService.trackError(characterId).catch(() => {});
+    }
+  }
+
+  /**
+   * Refuse an update from a banned account. Returns true when it was refused.
+   *
+   * A ban blocked Mini App login and every API call and did nothing at all
+   * here, which is the surface the abuse happens on: the operator pressed the
+   * platform's terminal button and the abuser carried on chatting to the bot.
+   *
+   * Read-only lookup, not getOrCreate: an unknown Telegram id returns null and
+   * first contact is unchanged, so handleStartCommand still sees a new user as
+   * new.
+   */
+  private async refuseIfBanned(
+    characterId: string,
+    update: TgUpdate,
+    telegramUserId: number,
+  ): Promise<boolean> {
+    let user;
+    try {
+      user = await userService.getUserByTelegramId(BigInt(telegramUserId));
+    } catch (error) {
+      // Fail open, the same way update dedupe does. A lookup blip must not
+      // silence real users.
+      logger.warn({ error, characterId, telegramUserId }, 'Ban check unavailable, processing anyway');
+      return false;
+    }
+
+    if (!user?.isBanned) return false;
+
+    logger.info({ characterId, telegramUserId, userId: user.id }, 'Refused update from banned account');
+
+    const botToken = await this.getBotToken(characterId);
+    if (!botToken) return true;
+
+    try {
+      if (update.callback_query) {
+        // Telegram requires every callback query be answered; an alert is the
+        // reply, and it is not an outbound message.
+        await answerCallbackQuery(botToken, update.callback_query.id, {
+          text: 'This account is suspended.',
+          show_alert: true,
+        });
+      } else if (update.message?.chat.id !== undefined && (await this.claimBannedNotice(characterId, telegramUserId))) {
+        // Told once an hour, not once per message. The per-user rate limiter
+        // sits below this gate now, so a banned spammer could otherwise turn
+        // our own outbound into the problem.
+        await sendMessage(botToken, {
+          chat_id: update.message.chat.id,
+          text: 'This account is suspended.',
+        });
+      }
+    } catch (error) {
+      logger.warn({ error, characterId, telegramUserId }, 'Could not deliver suspension notice');
+    }
+
+    return true;
+  }
+
+  /** One suspension notice per user per character per hour. */
+  private async claimBannedNotice(characterId: string, telegramUserId: number): Promise<boolean> {
+    try {
+      const claimed = await redis.set(
+        `banned-notice:${characterId}:${telegramUserId}`,
+        '1',
+        'EX',
+        3600,
+        'NX',
+      );
+      return claimed === 'OK';
+    } catch {
+      // Fail closed here: a Redis blip should cost a notice, not risk a flood.
+      return false;
     }
   }
 
