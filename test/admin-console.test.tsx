@@ -1,0 +1,146 @@
+import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { render, screen, fireEvent } from '@testing-library/react';
+
+/**
+ * Render harness for the operator console.
+ *
+ * Both the auth gate and the data layer are mocked, so these tests are about
+ * what the screen says and which action a control fires — not about SWR or the
+ * network. test/setup.ts throws on any unstubbed fetch, which keeps that honest.
+ *
+ * The first thing it locks down: a failed request must not render as an empty
+ * queue. An operator who reads a 500 as "nothing to moderate" does not act at
+ * all, and every one of these screens used to say exactly that.
+ */
+
+const auth = { user: { isAdmin: true } as Record<string, unknown> | null };
+vi.mock('@/lib/telegram/auth', () => ({ useAuth: () => auth }));
+
+type Err = Error | undefined;
+
+/** One list hook's return value; the payload key differs per hook. */
+interface ListHook {
+  isLoading: boolean;
+  error: Err;
+  refresh: () => void;
+  [key: string]: unknown;
+}
+
+const hooks: {
+  stats: { stats: Record<string, unknown> | null; error: Err };
+  reports: ListHook;
+  queue: ListHook;
+  users: ListHook;
+  actions: Record<string, unknown>;
+} = {
+  stats: { stats: { totalReports: 0, pendingReviews: 0, bots: { online: 0 } }, error: undefined },
+  reports: { reports: [], isLoading: false, error: undefined, refresh: vi.fn() },
+  queue: { characters: [], isLoading: false, error: undefined, refresh: vi.fn() },
+  users: { users: [], isLoading: false, error: undefined, refresh: vi.fn() },
+  actions: {
+    pending: null as string | null,
+    resolveReport: vi.fn(async () => ({ ok: true })),
+    approveCharacter: vi.fn(async () => ({ ok: true })),
+    rejectCharacter: vi.fn(async () => ({ ok: true })),
+    suspendCharacter: vi.fn(async () => ({ ok: true })),
+    banUser: vi.fn(async () => ({ ok: true })),
+    unbanUser: vi.fn(async () => ({ ok: true })),
+  },
+};
+
+vi.mock('@/hooks/use-admin', () => ({
+  useAdminStats: () => hooks.stats,
+  useAdminReports: () => hooks.reports,
+  useModerationQueue: () => hooks.queue,
+  useAdminUsers: () => hooks.users,
+  useAdminActions: () => hooks.actions,
+}));
+
+async function renderConsole() {
+  const AdminPage = (await import('@/app/admin/page')).default;
+  render(<AdminPage />);
+}
+
+function openTab(name: 'Reports' | 'Queue' | 'Users') {
+  fireEvent.click(screen.getByRole('button', { name: name.toLowerCase() }));
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  auth.user = { isAdmin: true };
+  hooks.stats = { stats: { totalReports: 0, pendingReviews: 0, bots: { online: 0 } }, error: undefined };
+  hooks.reports = { reports: [], isLoading: false, error: undefined, refresh: vi.fn() };
+  hooks.queue = { characters: [], isLoading: false, error: undefined, refresh: vi.fn() };
+  hooks.users = { users: [], isLoading: false, error: undefined, refresh: vi.fn() };
+  hooks.actions.pending = null;
+});
+
+describe('a failed load is not an empty queue', () => {
+  it('does not claim reports are clean when the request failed', async () => {
+    hooks.reports = {
+      reports: [],
+      isLoading: false,
+      error: new Error('Failed to fetch'),
+      refresh: vi.fn(),
+    };
+
+    await renderConsole();
+
+    expect(screen.queryByText('Nothing waiting.')).toBeNull();
+    expect(screen.getByText(/Couldn't load this/)).toBeTruthy();
+  });
+
+  it('retries the failed request when the operator asks', async () => {
+    const refresh = vi.fn();
+    hooks.reports = { reports: [], isLoading: false, error: new Error('boom'), refresh };
+
+    await renderConsole();
+    fireEvent.click(screen.getByRole('button', { name: /try again/i }));
+
+    expect(refresh).toHaveBeenCalled();
+  });
+
+  it('does not reassure the operator about an empty queue that failed to load', async () => {
+    hooks.queue = {
+      characters: [],
+      isLoading: false,
+      error: new Error('Failed to fetch'),
+      refresh: vi.fn(),
+    };
+
+    await renderConsole();
+    openTab('Queue');
+
+    expect(screen.queryByText('Queue is empty.')).toBeNull();
+    // The banner explaining *why* a queue is legitimately empty is the most
+    // misleading thing that could render over a failed request.
+    expect(screen.queryByText(/REQUIRE_CHARACTER_REVIEW/)).toBeNull();
+    expect(screen.getByText(/Couldn't load this/)).toBeTruthy();
+  });
+
+  it('does not report "no users match" when the user search failed', async () => {
+    hooks.users = { users: [], isLoading: false, error: new Error('boom'), refresh: vi.fn() };
+
+    await renderConsole();
+    openTab('Users');
+
+    expect(screen.queryByText('No users match.')).toBeNull();
+    expect(screen.getByText(/Couldn't load this/)).toBeTruthy();
+  });
+
+  it('marks the stat row as failed rather than showing a reassuring dash', async () => {
+    hooks.stats = { stats: null, error: new Error("boom") };
+
+    await renderConsole();
+
+    expect(screen.queryByText('—')).toBeNull();
+    expect(screen.getAllByText('!').length).toBeGreaterThan(0);
+  });
+
+  it('still shows the empty states when the request genuinely succeeded', async () => {
+    await renderConsole();
+
+    expect(screen.getByText('Nothing waiting.')).toBeTruthy();
+    expect(screen.queryByText(/Couldn't load this/)).toBeNull();
+  });
+});

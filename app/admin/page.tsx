@@ -1,7 +1,7 @@
 "use client"
 
 import { useState } from "react"
-import { AlertTriangle, Check, Loader2, Search, ShieldOff, X } from "lucide-react"
+import { AlertCircle, AlertTriangle, Check, Loader2, RefreshCw, Search, ShieldOff, X } from "lucide-react"
 import { useAuth } from "@/lib/telegram/auth"
 import {
   useAdminActions,
@@ -30,13 +30,44 @@ const RESOLUTIONS: { value: ReportResolution; label: string }[] = [
   { value: "USER_BANNED", label: "Ban user" },
 ]
 
-function Stat({ label, value, alert }: { label: string; value: number | string; alert?: boolean }) {
+function Stat({
+  label,
+  value,
+  alert,
+  failed,
+}: {
+  label: string
+  value: number | string
+  alert?: boolean
+  failed?: boolean
+}) {
   return (
     <div className="bg-card border border-border rounded-xl px-3 py-2.5">
-      <div className={`text-lg font-semibold tabular-nums ${alert ? "text-destructive" : ""}`}>
-        {value}
+      {/* A dash reads as "zero, all clear". If the request failed, say so. */}
+      <div className={`text-lg font-semibold tabular-nums ${alert || failed ? "text-destructive" : ""}`}>
+        {failed ? "!" : value}
       </div>
       <div className="text-[10px] uppercase tracking-wide text-muted-foreground mt-0.5">{label}</div>
+    </div>
+  )
+}
+
+/**
+ * An operator who reads a failed request as "nothing to moderate" does not
+ * act at all, which is the worst outcome this screen can produce. Same shape
+ * as the catalog's error state so the app behaves consistently.
+ */
+function ErrorState({ onRetry }: { onRetry: () => void }) {
+  return (
+    <div className="text-center py-10">
+      <AlertCircle className="w-7 h-7 text-destructive mx-auto mb-2" />
+      <p className="text-xs text-muted-foreground mb-2">Couldn&apos;t load this.</p>
+      <button
+        onClick={onRetry}
+        className="text-primary text-xs hover:underline inline-flex items-center gap-1"
+      >
+        <RefreshCw className="w-3 h-3" /> Try again
+      </button>
     </div>
   )
 }
@@ -58,10 +89,13 @@ export default function AdminPage() {
   const [note, setNote] = useState<Record<string, string>>({})
   const [feedback, setFeedback] = useState<string | null>(null)
 
-  const { stats } = useAdminStats()
-  const { reports, isLoading: reportsLoading } = useAdminReports(reportView)
-  const { characters, isLoading: queueLoading } = useModerationQueue()
-  const { users, isLoading: usersLoading } = useAdminUsers(search)
+  const { stats, error: statsError } = useAdminStats()
+  const { reports, isLoading: reportsLoading, error: reportsError, refresh: refreshReports } =
+    useAdminReports(reportView)
+  const { characters, isLoading: queueLoading, error: queueError, refresh: refreshQueue } =
+    useModerationQueue()
+  const { users, isLoading: usersLoading, error: usersError, refresh: refreshUsers } =
+    useAdminUsers(search)
   const actions = useAdminActions()
 
   // Server-side `requireAdmin` is the real gate; this only avoids showing a
@@ -87,9 +121,19 @@ export default function AdminPage() {
         <h1 className="text-xl font-bold">Operator console</h1>
 
         <div className="grid grid-cols-3 gap-2">
-          <Stat label="Open reports" value={stats?.totalReports ?? "—"} alert={(stats?.totalReports ?? 0) > 0} />
-          <Stat label="In review" value={stats?.pendingReviews ?? "—"} alert={(stats?.pendingReviews ?? 0) > 0} />
-          <Stat label="Bots online" value={stats?.bots?.online ?? "—"} />
+          <Stat
+            label="Open reports"
+            value={stats?.totalReports ?? "—"}
+            alert={(stats?.totalReports ?? 0) > 0}
+            failed={!!statsError}
+          />
+          <Stat
+            label="In review"
+            value={stats?.pendingReviews ?? "—"}
+            alert={(stats?.pendingReviews ?? 0) > 0}
+            failed={!!statsError}
+          />
+          <Stat label="Bots online" value={stats?.bots?.online ?? "—"} failed={!!statsError} />
         </div>
 
         <div className="flex gap-2">
@@ -130,14 +174,16 @@ export default function AdminPage() {
               ))}
             </div>
 
-            {reportsLoading && <p className="text-xs text-muted-foreground">Loading…</p>}
-            {!reportsLoading && reports.length === 0 && (
+            {reportsLoading ? (
+              <p className="text-xs text-muted-foreground">Loading…</p>
+            ) : reportsError ? (
+              <ErrorState onRetry={() => void refreshReports()} />
+            ) : reports.length === 0 ? (
               <p className="text-xs text-muted-foreground py-6 text-center">
                 {reportView === "pending" ? "Nothing waiting." : "No resolved reports yet."}
               </p>
-            )}
-
-            {reports.map((r) => (
+            ) : (
+              reports.map((r) => (
               <div key={r.id} className="bg-card border border-border rounded-xl p-3 space-y-2">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
@@ -186,14 +232,21 @@ export default function AdminPage() {
                   </>
                 )}
               </div>
-            ))}
+              ))
+            )}
           </>
         )}
 
         {tab === "queue" && (
           <>
-            {queueLoading && <p className="text-xs text-muted-foreground">Loading…</p>}
-            {!queueLoading && characters.length === 0 && (
+            {queueLoading ? (
+              <p className="text-xs text-muted-foreground">Loading…</p>
+            ) : queueError ? (
+              // The banner below explains why an empty queue is legitimate. It
+              // must not appear over a failed request, where it would reassure
+              // an operator about a queue nobody has actually read.
+              <ErrorState onRetry={() => void refreshQueue()} />
+            ) : characters.length === 0 ? (
               <div className="space-y-3 pt-2">
                 <p className="text-xs text-muted-foreground text-center">Queue is empty.</p>
                 <Banner>
@@ -201,9 +254,8 @@ export default function AdminPage() {
                   automatically once one collects <code>REPORTS_BEFORE_REVIEW</code> pending reports.
                 </Banner>
               </div>
-            )}
-
-            {characters.map((c) => (
+            ) : (
+              characters.map((c) => (
               <div key={c.id} className="bg-card border border-border rounded-xl p-3 space-y-2">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
@@ -234,7 +286,8 @@ export default function AdminPage() {
                   </button>
                 </div>
               </div>
-            ))}
+              ))
+            )}
           </>
         )}
 
@@ -250,12 +303,14 @@ export default function AdminPage() {
               />
             </div>
 
-            {usersLoading && <p className="text-xs text-muted-foreground">Loading…</p>}
-            {!usersLoading && users.length === 0 && (
+            {usersLoading ? (
+              <p className="text-xs text-muted-foreground">Loading…</p>
+            ) : usersError ? (
+              <ErrorState onRetry={() => void refreshUsers()} />
+            ) : users.length === 0 ? (
               <p className="text-xs text-muted-foreground py-6 text-center">No users match.</p>
-            )}
-
-            {users.map((u) => (
+            ) : (
+              users.map((u) => (
               <div key={u.id} className="bg-card border border-border rounded-xl p-3 space-y-2">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
@@ -297,7 +352,8 @@ export default function AdminPage() {
                   </div>
                 )}
               </div>
-            ))}
+              ))
+            )}
           </>
         )}
       </div>
