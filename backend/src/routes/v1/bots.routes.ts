@@ -2,7 +2,12 @@ import { Router, type IRouter, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { sendSuccess, sendError, ErrorCodes } from '../../utils/response.js';
 import { validate } from '../../middleware/validate.js';
-import { authenticateJwt, requireCreator } from '../../middleware/telegramAuth.js';
+import {
+  authenticateJwt,
+  requireAdmin,
+  requireCharacterOwner,
+  requireCreator,
+} from '../../middleware/telegramAuth.js';
 import { botService, BotServiceError } from '../../services/bot.service.js';
 import { botRunner } from '../../services/bot-runner.service.js';
 import { messageHandler } from '../../services/message-handler.service.js';
@@ -92,6 +97,7 @@ router.post(
   '/characters/:id/bot/register',
   authenticateJwt,
   requireCreator,
+  requireCharacterOwner,
   validate(registerBotSchema),
   async (req: Request, res: Response) => {
     try {
@@ -120,6 +126,7 @@ router.delete(
   '/characters/:id/bot',
   authenticateJwt,
   requireCreator,
+  requireCharacterOwner,
   async (req: Request, res: Response) => {
     try {
       const characterId = req.params.id as string;
@@ -141,6 +148,7 @@ router.delete(
 router.get(
   '/characters/:id/bot/status',
   authenticateJwt,
+  requireCharacterOwner,
   async (req: Request, res: Response) => {
     try {
       const characterId = req.params.id as string;
@@ -161,6 +169,7 @@ router.put(
   '/characters/:id/bot/token',
   authenticateJwt,
   requireCreator,
+  requireCharacterOwner,
   validate(rotateBotTokenSchema),
   async (req: Request, res: Response) => {
     try {
@@ -188,6 +197,7 @@ router.post(
   '/characters/:id/bot/verify',
   authenticateJwt,
   requireCreator,
+  requireCharacterOwner,
   async (req: Request, res: Response) => {
     try {
       const characterId = req.params.id as string;
@@ -215,6 +225,7 @@ router.post(
   '/characters/:id/bot/start',
   authenticateJwt,
   requireCreator,
+  requireCharacterOwner,
   async (req: Request, res: Response) => {
     try {
       const characterId = req.params.id as string;
@@ -235,6 +246,7 @@ router.post(
   '/characters/:id/bot/stop',
   authenticateJwt,
   requireCreator,
+  requireCharacterOwner,
   async (req: Request, res: Response) => {
     try {
       const characterId = req.params.id as string;
@@ -255,6 +267,7 @@ router.post(
   '/characters/:id/bot/restart',
   authenticateJwt,
   requireCreator,
+  requireCharacterOwner,
   async (req: Request, res: Response) => {
     try {
       const characterId = req.params.id as string;
@@ -274,6 +287,7 @@ router.post(
 router.get(
   '/bots/runner/stats',
   authenticateJwt,
+  requireAdmin,
   async (_req: Request, res: Response) => {
     try {
       const stats = botRunner.getStats();
@@ -291,6 +305,7 @@ router.get(
 router.get(
   '/bots/fleet',
   authenticateJwt,
+  requireAdmin,
   async (req: Request, res: Response) => {
     try {
       const fleet = await botRunner.getFleetStatus();

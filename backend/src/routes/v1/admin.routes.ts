@@ -1,10 +1,9 @@
-import { Router, type IRouter, type Request, type Response, type NextFunction } from 'express';
+import { Router, type IRouter, type Request, type Response } from 'express';
 import { prisma } from '../../utils/db.js';
 import { sendSuccess, sendError, ErrorCodes } from '../../utils/response.js';
-import { authenticateJwt } from '../../middleware/telegramAuth.js';
+import { authenticateJwt, requireAdmin } from '../../middleware/telegramAuth.js';
 import { analyticsService } from '../../services/analytics.service.js';
 import { botRunner } from '../../services/bot-runner.service.js';
-import { env } from '../../config/index.js';
 import { createChildLogger } from '../../utils/logger.js';
 
 const logger = createChildLogger('admin-routes');
@@ -13,25 +12,6 @@ const router: IRouter = Router();
 // ============================================================================
 // MIDDLEWARE
 // ============================================================================
-
-const adminTelegramIds = new Set(
-  env.ADMIN_TELEGRAM_IDS
-    .split(',')
-    .map((id) => id.trim())
-    .filter(Boolean),
-);
-
-function requireAdmin(req: Request, res: Response, next: NextFunction): void {
-  if (!req.user) {
-    sendError(res, ErrorCodes.UNAUTHORIZED, 'Auth required', 401);
-    return;
-  }
-  if (!adminTelegramIds.has(req.user.telegramId.toString())) {
-    sendError(res, ErrorCodes.FORBIDDEN, 'Admin access required', 403);
-    return;
-  }
-  next();
-}
 
 router.use(authenticateJwt, requireAdmin);
 

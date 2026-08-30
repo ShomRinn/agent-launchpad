@@ -4,6 +4,7 @@ import { verifyToken, type JwtPayload } from '../utils/jwt.js';
 import { sendError, ErrorCodes } from '../utils/response.js';
 import { createChildLogger } from '../utils/logger.js';
 import { prisma } from '../utils/db.js';
+import { env } from '../config/index.js';
 import type { User } from '@prisma/client';
 
 const logger = createChildLogger('telegram-auth');
@@ -249,6 +250,84 @@ async function loadUser(userId: string): Promise<User | null> {
   return prisma.user.findUnique({
     where: { id: userId },
   });
+}
+
+// ============================================================================
+// AUTHORIZATION
+// ============================================================================
+
+const adminTelegramIds = new Set(
+  env.ADMIN_TELEGRAM_IDS.split(',')
+    .map((id) => id.trim())
+    .filter(Boolean),
+);
+
+/**
+ * Restrict a route to the Telegram ids listed in ADMIN_TELEGRAM_IDS.
+ *
+ * Note the default is an empty list, so an unconfigured deployment denies
+ * everyone rather than admitting everyone.
+ */
+export function requireAdmin(req: Request, res: Response, next: NextFunction): void {
+  if (!req.user) {
+    sendError(res, ErrorCodes.UNAUTHORIZED, 'Auth required', 401);
+    return;
+  }
+  if (!adminTelegramIds.has(req.user.telegramId.toString())) {
+    sendError(res, ErrorCodes.FORBIDDEN, 'Admin access required', 403);
+    return;
+  }
+  next();
+}
+
+/**
+ * Require the caller to own the character named by a route param.
+ *
+ * `requireCreator` is NOT an authorization check — it auto-promotes any
+ * authenticated user to creator. Routes that act on a specific character need
+ * this as well, or any user can drive another creator's bot by pasting an id
+ * from the public catalog.
+ *
+ * Reads the id from `:id`, falling back to `:characterId`.
+ */
+export function requireCharacterOwner(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): void {
+  if (!req.user) {
+    sendError(res, ErrorCodes.UNAUTHORIZED, 'Authentication required', 401);
+    return;
+  }
+
+  const params = req.params as Record<string, string | undefined>;
+  const characterId = params.id ?? params.characterId;
+  if (!characterId) {
+    sendError(res, ErrorCodes.VALIDATION_ERROR, 'Character id is required', 400);
+    return;
+  }
+
+  const callerId = req.user.id;
+
+  prisma.character
+    .findUnique({ where: { id: characterId }, select: { creatorId: true, status: true } })
+    .then((character) => {
+      if (!character || character.status === 'DELETED') {
+        sendError(res, ErrorCodes.NOT_FOUND, 'Character not found', 404);
+        return;
+      }
+      if (character.creatorId !== callerId) {
+        // Same 404 shape as a missing character, so this can't be used to probe
+        // which ids exist beyond what the public catalog already shows.
+        sendError(res, ErrorCodes.NOT_FOUND, 'Character not found', 404);
+        return;
+      }
+      next();
+    })
+    .catch((error) => {
+      logger.error({ error, characterId }, 'Ownership check failed');
+      sendError(res, ErrorCodes.INTERNAL_ERROR, 'Authorization check failed', 500);
+    });
 }
 
 /**
