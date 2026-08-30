@@ -5,6 +5,7 @@ import { decrypt } from '../utils/encryption.js';
 import { characterWebhookSecret, verifySecretToken } from '../utils/webhook-secret.js';
 import { miniAppButton } from '../utils/mini-app-link.js';
 import {
+  TelegramBotApiError,
   sendMessage,
   sendMessageDraft,
   sendChatAction,
@@ -15,6 +16,7 @@ import {
   type TgUpdate,
   type TgMessage,
   type TgCallbackQuery,
+  type SendMessageOptions,
 } from '../utils/telegram-bot.js';
 import { energyService } from './energy.service.js';
 import { revenueService } from './revenue.service.js';
@@ -253,7 +255,13 @@ class MessageHandlerService {
     // over the same draft message slot in the Telegram chat.
     const lockKey = `${characterId}:${telegramUserId}`;
     const prev = this.messageLocks.get(lockKey) ?? Promise.resolve();
-    const next = prev.then(() => this.handleMessageBody(characterId, message, telegramUserId));
+    // `.catch()` before chaining: a rejected predecessor would otherwise skip
+    // this callback entirely and propagate, so one failed message silently
+    // swallowed every message already queued behind it for that user. The
+    // caller still sees its own rejection below.
+    const next = prev
+      .catch(() => undefined)
+      .then(() => this.handleMessageBody(characterId, message, telegramUserId));
     this.messageLocks.set(lockKey, next);
     try {
       await next;
@@ -262,6 +270,68 @@ class MessageHandlerService {
         this.messageLocks.delete(lockKey);
       }
     }
+  }
+
+  /**
+   * Send character text, falling back to plain text if Telegram rejects the
+   * markup.
+   *
+   * Replies are raw LLM output sent with parse_mode: 'HTML' and no escaping,
+   * so anything containing `<3`, `<-` or a stray tag came back as a 400. That
+   * threw, the user got nothing, and — before the lock fix above — it also
+   * dropped every message queued behind it.
+   */
+  private async sendCharacterText(
+    botToken: string,
+    options: SendMessageOptions,
+  ): Promise<TgMessage | null> {
+    try {
+      return await sendMessage(botToken, options);
+    } catch (error) {
+      const isParseFailure =
+        error instanceof TelegramBotApiError &&
+        error.errorCode === 400 &&
+        /can't parse entities|unsupported start tag|unclosed start tag/i.test(error.description ?? '');
+
+      if (!isParseFailure) throw error;
+
+      logger.warn(
+        { chatId: options.chat_id, description: (error as TelegramBotApiError).description },
+        'Telegram rejected the markup; resending as plain text',
+      );
+
+      const { parse_mode: _dropped, ...plain } = options;
+      return sendMessage(botToken, plain);
+    }
+  }
+
+  /**
+   * Shown when the model returns nothing usable. Deliberately plain and out of
+   * character — inventing a line here would be indistinguishable from the
+   * character actually saying it, and it is not billed.
+   */
+  private composeStreamFailureText(userText: string): string {
+    // Script detection only — no character default. This is a system message,
+    // not the character speaking, so falling back to the character's configured
+    // language would be wrong.
+    const t = userText || '';
+    const lang = /[а-яё]/i.test(t)
+      ? 'ru'
+      : /[áéíóúñ¿¡]/i.test(t)
+        ? 'es'
+        : /[äöüß]/i.test(t)
+          ? 'de'
+          : /[àâçèêëîïôûùœæ]/i.test(t)
+            ? 'fr'
+            : 'en';
+    const byLang: Record<string, string> = {
+      ru: 'Что-то пошло не так, попробуй ещё раз.',
+      es: 'Algo ha fallado, inténtalo de nuevo.',
+      de: 'Da ist etwas schiefgelaufen, bitte versuche es erneut.',
+      fr: "Quelque chose s'est mal passé, réessaie.",
+      en: 'Something went wrong, please try again.',
+    };
+    return byLang[lang] ?? byLang.en!;
   }
 
   private async handleMessageBody(
@@ -500,7 +570,7 @@ class MessageHandlerService {
           reply_markup: await this.buildMiniAppButton('⚡ Buy Energy', `/catalog/${characterId}?buy=energy`),
         });
       } else {
-        await sendMessage(botToken, {
+        await this.sendCharacterText(botToken, {
           chat_id: message.chat.id,
           text: photoOutcome.cleanedText,
           parse_mode: 'HTML',
@@ -1897,8 +1967,30 @@ class MessageHandlerService {
 
     // Photo-tag clean-up. Streaming runs only when the user didn't ask for a
     // photo, so any stray <photo> tag is the model going off-script — strip.
-    const finalText =
-      accumulated.replace(/<photo>[\s\S]*?<\/photo>/gi, '').trim() || lastFrameText;
+    const finalText = accumulated.replace(/<photo>[\s\S]*?<\/photo>/gi, '').trim();
+
+    // Nothing usable came back. `|| lastFrameText` used to sit here, and
+    // lastFrameText starts as '…' — so an empty stream sent a literal ellipsis
+    // as the character's reply, billed the user for it, and wrote it into the
+    // conversation history for the next turn to see. Treat it as a failure
+    // instead: the caller skips the charge and the history write when
+    // isFallback is set.
+    if (!finalText) {
+      logger.warn({ chatId, model }, 'Stream produced no usable text');
+      await sendMessage(botToken, {
+        chat_id: chatId,
+        text: this.composeStreamFailureText(userText),
+      }).catch(() => {});
+
+      return {
+        responseText: '',
+        inputTokens,
+        outputTokens,
+        responseTimeMs: Date.now() - startTime,
+        model,
+        isFallback: true,
+      };
+    }
 
     // Drafts are ephemeral — they auto-expire ~30s after the last frame and
     // are NOT persisted in chat history. To leave the reply in the user's

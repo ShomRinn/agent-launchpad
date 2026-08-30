@@ -203,12 +203,35 @@ class BotRunnerService {
     // Update status to STARTING
     await this.updateBotStatus(characterId, 'STARTING');
 
+    // Track the bot BEFORE anything that can fail.
+    //
+    // this.bots.set used to run only on the success path, and
+    // incrementFailure() is a no-op without a map entry — so a bot that never
+    // started successfully could never accumulate a failure. consecutiveFailures
+    // stayed 0 forever, which made the entire backoff / give-up /
+    // alertCreatorBotDown subsystem unreachable: a wedged bot retried at full
+    // speed and its creator was never told.
+    //
+    // Any existing failure count is carried forward so a restart loop actually
+    // converges on the give-up threshold.
+    const existing = this.bots.get(characterId);
+    this.bots.set(characterId, {
+      characterId,
+      botId: character.botId?.toString() ?? '',
+      botUsername: character.botUsername ?? '',
+      status: 'STARTING',
+      consecutiveFailures: existing?.consecutiveFailures ?? 0,
+      lastRestartAttempt: existing?.lastRestartAttempt ?? 0,
+      startedAt: existing?.startedAt ?? 0,
+    });
+
     let rawToken: string;
     try {
       rawToken = decrypt(character.botToken);
     } catch (err) {
       logger.error({ err, characterId }, 'Failed to decrypt bot token');
       await this.updateBotStatus(characterId, 'ERROR', 'Failed to decrypt bot token');
+      this.incrementFailure(characterId);
       return;
     }
 
@@ -221,6 +244,7 @@ class BotRunnerService {
         : 'Token verification failed';
       logger.error({ err, characterId }, msg);
       await this.updateBotStatus(characterId, 'ERROR', msg);
+      this.markLocalStatus(characterId, 'ERROR');
       this.incrementFailure(characterId);
       return;
     }
@@ -239,11 +263,12 @@ class BotRunnerService {
         : 'Failed to set webhook';
       logger.error({ err, characterId }, msg);
       await this.updateBotStatus(characterId, 'ERROR', msg);
+      this.markLocalStatus(characterId, 'ERROR');
       this.incrementFailure(characterId);
       return;
     }
 
-    // Success — track the bot
+    // Success — clear the failure history and mark it online.
     const now = Date.now();
     const managed: ManagedBot = {
       characterId,
@@ -616,6 +641,12 @@ class BotRunnerService {
         });
       }
     }
+  }
+
+  /** Keep the in-memory view in step with the DB status. */
+  private markLocalStatus(characterId: string, status: ManagedBot['status']): void {
+    const managed = this.bots.get(characterId);
+    if (managed) managed.status = status;
   }
 
   private incrementFailure(characterId: string): void {
