@@ -20,6 +20,7 @@ import {
   postEvent,
   retrieveLaunchParams,
 } from '@telegram-apps/sdk-react';
+import { readStartParamFromUrl } from './start-param';
 import type {
   TelegramContext,
   TelegramUser,
@@ -207,12 +208,33 @@ export function TelegramProvider({
             });
           }
 
+          // startParam gets the same treatment as user above: the SDK signal is
+          // not reliably populated, so fall back to the raw initData and then to
+          // the query string. Telegram delivers a startapp payload BOTH as
+          // `start_param` inside tgWebAppData and as a `tgWebAppStartParam`
+          // query parameter — verified against a real launch.
+          let startParamValue: string | null = initData.startParam?.() ?? null;
+
+          if (!startParamValue) {
+            try {
+              startParamValue = new URLSearchParams(rawInitDataStr).get('start_param');
+            } catch { /* ignore */ }
+          }
+
+          if (!startParamValue) {
+            startParamValue = readStartParamFromUrl();
+          }
+
+          if (debug) {
+            console.log('[Telegram] startParam resolved to:', startParamValue);
+          }
+
           setInitDataUnsafe({
             user: userData,
             queryId: initData.queryId?.() ?? null,
             authDate: initData.authDate?.() ?? null,
             hash: initData.hash?.() ?? null,
-            startParam: initData.startParam?.() ?? null,
+            startParam: startParamValue,
           });
         }
 
