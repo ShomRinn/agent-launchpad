@@ -305,13 +305,19 @@ model CreatorEarning {
   periodStart     DateTime  @map("period_start")
   periodEnd       DateTime  @map("period_end")
 
-  // Revenue breakdown
-  grossRevenue    Decimal   @map("gross_revenue") @db.Decimal(12, 2)
-  aiCosts         Decimal   @map("ai_costs") @db.Decimal(12, 2)
-  infraCosts      Decimal   @map("infra_costs") @db.Decimal(12, 2)
-  netRevenue      Decimal   @map("net_revenue") @db.Decimal(12, 2)
-  creatorShare    Decimal   @map("creator_share") @db.Decimal(12, 2) // 50% of net
-  platformShare   Decimal   @map("platform_share") @db.Decimal(12, 2) // 50% of net
+  // Revenue breakdown.
+  //
+  // Decimal(18,8), not (12,2): per-message attribution increments are
+  // sub-cent (a creator share is ~0.0538 Stars at current rates), and a
+  // 2-decimal column rounded every UPDATE — accruing 0.05 instead of 0.0538,
+  // roughly 7% systematic underpayment, with gross/ai/infra/net no longer
+  // reconciling on the dashboard.
+  grossRevenue    Decimal   @map("gross_revenue") @db.Decimal(18, 8)
+  aiCosts         Decimal   @map("ai_costs") @db.Decimal(18, 8)
+  infraCosts      Decimal   @map("infra_costs") @db.Decimal(18, 8)
+  netRevenue      Decimal   @map("net_revenue") @db.Decimal(18, 8)
+  creatorShare    Decimal   @map("creator_share") @db.Decimal(18, 8) // 50% of net
+  platformShare   Decimal   @map("platform_share") @db.Decimal(18, 8) // 50% of net
 
   // Stats
   messageCount    Int       @map("message_count")
