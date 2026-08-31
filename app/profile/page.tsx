@@ -440,14 +440,17 @@ function SettingsSection() {
             </div>
           </button>
 
-          {/* Adult content */}
+          {/* The age answer. Deliberately not labelled "adult content": this
+              is a statement about the person, not a display preference — the
+              preference framing is what the old self-serve toggle had, and it
+              let someone switch the flag on having asserted nothing. */}
           <button
             onClick={handleAdultToggle}
             className="w-full flex items-center justify-between p-3 hover:bg-muted/50 transition-colors"
           >
             <div className="flex items-center gap-3">
               <ShieldAlert className="w-4 h-4 text-muted-foreground" />
-              <span className="text-sm">{t('profile.adultContent')}</span>
+              <span className="text-sm">{t('profile.ageDeclaration')}</span>
             </div>
             <div
               className={`w-10 h-6 rounded-full p-0.5 transition-colors ${

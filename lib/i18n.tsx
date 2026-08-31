@@ -22,7 +22,7 @@ const translations: Record<string, Record<string, string>> = {
     'ageGate.failed': "Couldn't save that. Try again.",
     'ageGate.locked': 'Confirm your age to see this character.',
     'ageGate.lockedShort': '18+',
-    'profile.adultContent': 'Adult content',
+    'profile.ageDeclaration': 'I am 18 or older',
 
     // Profile
     'profile.memberSince': 'Member since',
@@ -388,7 +388,7 @@ const translations: Record<string, Record<string, string>> = {
     'ageGate.failed': 'Не удалось сохранить. Попробуй ещё раз.',
     'ageGate.locked': 'Подтверди возраст, чтобы увидеть этого персонажа.',
     'ageGate.lockedShort': '18+',
-    'profile.adultContent': 'Контент 18+',
+    'profile.ageDeclaration': 'Мне есть 18',
 
     // Profile
     'profile.memberSince': 'Участник с',
