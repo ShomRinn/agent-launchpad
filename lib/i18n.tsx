@@ -20,8 +20,6 @@ const translations: Record<string, Record<string, string>> = {
     'ageGate.saving': 'Saving…',
     'ageGate.changeLater': 'You can change this any time in Profile.',
     'ageGate.failed': "Couldn't save that. Try again.",
-    'ageGate.locked': 'Confirm your age to see this character.',
-    'ageGate.lockedShort': '18+',
     'profile.ageDeclaration': 'I am 18 or older',
 
     // Profile
@@ -386,8 +384,6 @@ const translations: Record<string, Record<string, string>> = {
     'ageGate.saving': 'Сохраняем…',
     'ageGate.changeLater': 'Поменять можно в любой момент в профиле.',
     'ageGate.failed': 'Не удалось сохранить. Попробуй ещё раз.',
-    'ageGate.locked': 'Подтверди возраст, чтобы увидеть этого персонажа.',
-    'ageGate.lockedShort': '18+',
     'profile.ageDeclaration': 'Мне есть 18',
 
     // Profile
