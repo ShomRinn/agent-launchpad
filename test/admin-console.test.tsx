@@ -45,7 +45,7 @@ const hooks: {
   queue: { characters: [], isLoading: false, error: undefined, refresh: vi.fn() },
   users: { users: [], isLoading: false, error: undefined, refresh: vi.fn() },
   actions: {
-    pending: null as string | null,
+    isPending: (_id: string) => false,
     resolveReport: vi.fn(async () => ({ ok: true })),
     approveCharacter: vi.fn(async () => ({ ok: true })),
     rejectCharacter: vi.fn(async () => ({ ok: true })),
@@ -122,7 +122,7 @@ beforeEach(() => {
   hooks.reports = { reports: [], isLoading: false, error: undefined, refresh: vi.fn() };
   hooks.queue = { characters: [], isLoading: false, error: undefined, refresh: vi.fn() };
   hooks.users = { users: [], isLoading: false, error: undefined, refresh: vi.fn() };
-  hooks.actions.pending = null;
+  hooks.actions.isPending = () => false;
   review.character = null;
   review.error = undefined;
   review.isLoading = false;

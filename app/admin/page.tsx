@@ -334,11 +334,11 @@ export default function AdminPage() {
                           <button
                             key={res.value}
                             aria-label={label}
-                            disabled={actions.pending === r.id}
+                            disabled={actions.isPending(r.id)}
                             onClick={() => act(actions.resolveReport(r.id, res.value, note[r.id]))}
                             className="text-[11px] py-1.5 rounded-lg bg-muted hover:bg-muted/70 disabled:opacity-50 truncate px-1"
                           >
-                            {actions.pending === r.id ? (
+                            {actions.isPending(r.id) ? (
                               <Loader2 className="w-3 h-3 animate-spin mx-auto" />
                             ) : (
                               label
@@ -420,14 +420,14 @@ export default function AdminPage() {
                 />
                 <div className="flex gap-1.5">
                   <button
-                    disabled={actions.pending === c.id}
+                    disabled={actions.isPending(c.id)}
                     onClick={() => act(actions.approveCharacter(c.id))}
                     className="flex-1 text-[11px] py-1.5 rounded-lg bg-primary text-primary-foreground disabled:opacity-50 flex items-center justify-center gap-1"
                   >
                     <Check className="w-3 h-3" /> Approve
                   </button>
                   <button
-                    disabled={actions.pending === c.id || !(note[c.id] ?? "").trim()}
+                    disabled={actions.isPending(c.id) || !(note[c.id] ?? "").trim()}
                     onClick={() => act(actions.rejectCharacter(c.id, note[c.id]!.trim()))}
                     className="flex-1 text-[11px] py-1.5 rounded-lg bg-muted disabled:opacity-40 flex items-center justify-center gap-1"
                   >
@@ -477,7 +477,7 @@ export default function AdminPage() {
                 </div>
                 {u.isBanned ? (
                   <button
-                    disabled={actions.pending === u.id}
+                    disabled={actions.isPending(u.id)}
                     onClick={() => act(actions.unbanUser(u.id))}
                     className="w-full text-[11px] py-1.5 rounded-lg bg-muted disabled:opacity-50"
                   >
@@ -492,7 +492,7 @@ export default function AdminPage() {
                       className="flex-1 bg-muted rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-primary"
                     />
                     <button
-                      disabled={actions.pending === u.id || !(note[u.id] ?? "").trim()}
+                      disabled={actions.isPending(u.id) || !(note[u.id] ?? "").trim()}
                       onClick={() => act(actions.banUser(u.id, note[u.id]!))}
                       className="text-[11px] px-3 rounded-lg bg-destructive text-destructive-foreground disabled:opacity-40 flex items-center gap-1"
                     >

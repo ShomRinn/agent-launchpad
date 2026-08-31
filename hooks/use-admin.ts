@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useState } from "react"
+import { useCallback, useRef, useState } from "react"
 import useSWR, { mutate as globalMutate } from "swr"
 import { apiClient } from "@/lib/telegram/api"
 
@@ -165,7 +165,12 @@ export function useAdminUsers(search: string) {
  * swallowed — an operator needs to know *why* a ban was refused.
  */
 export function useAdminActions() {
-  const [pending, setPending] = useState<string | null>(null)
+  // A set, not one id. With a single slot, starting a second action re-enabled
+  // the first one's buttons mid-flight and whichever finished first cleared
+  // the other's spinner — so an operator could fire the same ban twice while
+  // it looked idle.
+  const [pending, setPending] = useState<ReadonlySet<string>>(() => new Set())
+  const inFlight = useRef<Set<string>>(new Set())
 
   const run = useCallback(
     async (
@@ -174,7 +179,15 @@ export function useAdminActions() {
       body?: unknown,
       revalidate: string[] = []
     ): Promise<{ ok: boolean; message?: string }> => {
-      setPending(id)
+      // Refuse a second click on the same target rather than sending it. The
+      // reports path is protected server-side by the 409 on an already
+      // resolved report; approve, reject and ban are not, so a double click
+      // there lands twice.
+      if (inFlight.current.has(id)) {
+        return { ok: false, message: "Already in progress" }
+      }
+      inFlight.current.add(id)
+      setPending(new Set(inFlight.current))
       try {
         await apiClient.post(path, body)
         await Promise.all(
@@ -188,14 +201,17 @@ export function useAdminActions() {
       } catch (err) {
         return { ok: false, message: err instanceof Error ? err.message : "Action failed" }
       } finally {
-        setPending(null)
+        inFlight.current.delete(id)
+        setPending(new Set(inFlight.current))
       }
     },
     []
   )
 
+  const isPending = useCallback((id: string) => pending.has(id), [pending])
+
   return {
-    pending,
+    isPending,
     // A resolution now also suspends a character or bans a creator, so the
     // queue and the user list can both be stale afterwards — not just reports.
     resolveReport: (id: string, action: ReportResolution, note?: string) =>

@@ -85,4 +85,67 @@ describe('useAdminActions', () => {
     expect(outcome.ok).toBe(false);
     expect(outcome.message).toBe('Admin access required');
   });
+
+  it('does not re-enable one action because another finished', async () => {
+    let releaseA: (v: unknown) => void = () => {};
+    let releaseB: (v: unknown) => void = () => {};
+    const post = vi
+      .spyOn(apiClient, 'post')
+      .mockImplementationOnce(() => new Promise((r) => (releaseA = r)) as never)
+      .mockImplementationOnce(() => new Promise((r) => (releaseB = r)) as never);
+
+    const { result } = renderHook(() => useAdminActions());
+
+    let aDone: Promise<unknown> = Promise.resolve();
+    let bDone: Promise<unknown> = Promise.resolve();
+    await act(async () => {
+      aDone = result.current.banUser('user_a', 'spam');
+      bDone = result.current.approveCharacter('char_b');
+    });
+
+    expect(result.current.isPending('user_a')).toBe(true);
+    expect(result.current.isPending('char_b')).toBe(true);
+
+    await act(async () => {
+      releaseA({ success: true, data: {} });
+      await aDone;
+    });
+
+    // One slot meant a's completion cleared b's spinner and re-enabled its
+    // buttons while the request was still open.
+    expect(result.current.isPending('user_a')).toBe(false);
+    expect(result.current.isPending('char_b')).toBe(true);
+
+    await act(async () => {
+      releaseB({ success: true, data: {} });
+      await bDone;
+    });
+    expect(post).toHaveBeenCalledTimes(2);
+  });
+
+  it('ignores a second click on the same target while the first is in flight', async () => {
+    let release: (v: unknown) => void = () => {};
+    const post = vi
+      .spyOn(apiClient, 'post')
+      .mockImplementation(() => new Promise((r) => (release = r)) as never);
+
+    const { result } = renderHook(() => useAdminActions());
+
+    let first: Promise<unknown> = Promise.resolve();
+    let second: { ok: boolean; message?: string } = { ok: true };
+    await act(async () => {
+      first = result.current.approveCharacter('char_1');
+      second = await result.current.approveCharacter('char_1');
+    });
+
+    // Approve, reject and ban have no server-side guard against a repeat, so
+    // a double click landed twice.
+    expect(second.ok).toBe(false);
+    expect(post).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      release({ success: true, data: {} });
+      await first;
+    });
+  });
 });
