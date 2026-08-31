@@ -361,3 +361,51 @@ describe('the review panel', () => {
     expect(screen.getByText(/Couldn't load this/)).toBeTruthy();
   });
 });
+
+describe('rejecting from the queue', () => {
+  const showQueue = () => {
+    hooks.queue = { characters: [queued()], isLoading: false, error: undefined, refresh: vi.fn() };
+  };
+
+  it('sends the reason the operator typed', async () => {
+    showQueue();
+
+    await renderConsole();
+    openTab('Queue');
+
+    fireEvent.change(screen.getByPlaceholderText('Reason for rejection'), {
+      target: { value: 'duplicate of an existing character' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /reject/i }));
+
+    // Every rejection used to be audit-logged as "Rejected by moderator",
+    // because the field this read from was never rendered.
+    expect(hooks.actions.rejectCharacter).toHaveBeenCalledWith(
+      'char_1',
+      'duplicate of an existing character',
+    );
+  });
+
+  it('will not reject without a reason', async () => {
+    showQueue();
+
+    await renderConsole();
+    openTab('Queue');
+
+    const reject = screen.getByRole('button', { name: /reject/i });
+    expect((reject as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.click(reject);
+    expect(hooks.actions.rejectCharacter).not.toHaveBeenCalled();
+  });
+
+  it('still approves without one', async () => {
+    showQueue();
+
+    await renderConsole();
+    openTab('Queue');
+    fireEvent.click(screen.getByRole('button', { name: /approve/i }));
+
+    expect(hooks.actions.approveCharacter).toHaveBeenCalledWith('char_1');
+  });
+});

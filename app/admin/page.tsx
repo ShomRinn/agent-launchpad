@@ -410,6 +410,14 @@ export default function AdminPage() {
 
                 {expanded === c.id && <ReviewPanel id={c.id} />}
 
+                {/* Reject read note[c.id] and no input ever wrote it, so every
+                    rejection on record carried the same literal string. */}
+                <input
+                  value={note[c.id] ?? ""}
+                  onChange={(e) => setNote((n) => ({ ...n, [c.id]: e.target.value }))}
+                  placeholder="Reason for rejection"
+                  className="w-full bg-muted rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-primary"
+                />
                 <div className="flex gap-1.5">
                   <button
                     disabled={actions.pending === c.id}
@@ -419,9 +427,9 @@ export default function AdminPage() {
                     <Check className="w-3 h-3" /> Approve
                   </button>
                   <button
-                    disabled={actions.pending === c.id}
-                    onClick={() => act(actions.rejectCharacter(c.id, note[c.id] || "Rejected by moderator"))}
-                    className="flex-1 text-[11px] py-1.5 rounded-lg bg-muted disabled:opacity-50 flex items-center justify-center gap-1"
+                    disabled={actions.pending === c.id || !(note[c.id] ?? "").trim()}
+                    onClick={() => act(actions.rejectCharacter(c.id, note[c.id]!.trim()))}
+                    className="flex-1 text-[11px] py-1.5 rounded-lg bg-muted disabled:opacity-40 flex items-center justify-center gap-1"
                   >
                     <X className="w-3 h-3" /> Reject
                   </button>
