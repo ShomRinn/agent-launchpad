@@ -1,13 +1,26 @@
 "use client"
 
 import { useState } from "react"
-import { AlertCircle, AlertTriangle, Check, Loader2, RefreshCw, Search, ShieldOff, X } from "lucide-react"
+import {
+  AlertCircle,
+  AlertTriangle,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Loader2,
+  RefreshCw,
+  Search,
+  ShieldOff,
+  X,
+} from "lucide-react"
+import { useSWRConfig } from "swr"
 import { useAuth } from "@/lib/telegram/auth"
 import {
   useAdminActions,
   useAdminReports,
   useAdminStats,
   useAdminUsers,
+  useCharacterReview,
   useModerationQueue,
   type QueuedCharacter,
   type ReportResolution,
@@ -100,6 +113,65 @@ function ErrorState({ onRetry }: { onRetry: () => void }) {
   )
 }
 
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div>
+      <p className="text-[10px] uppercase tracking-wide text-muted-foreground mb-0.5">{label}</p>
+      <div className="text-xs break-words whitespace-pre-wrap">{children}</div>
+    </div>
+  )
+}
+
+/**
+ * What the character is configured to say, so an approval is a judgement
+ * rather than a rubber stamp. Fetched only when a card is opened.
+ *
+ * Still not proof of what it says in a chat: message content is deliberately
+ * not stored, so nothing here can sample a real conversation.
+ */
+function ReviewPanel({ id }: { id: string }) {
+  const { character, error, isLoading } = useCharacterReview(id)
+  const { mutate } = useSWRConfig()
+
+  if (isLoading) return <p className="text-xs text-muted-foreground py-3">Loading…</p>
+  if (error) return <ErrorState onRetry={() => void mutate(`/admin/characters/${id}`)} />
+  if (!character) return null
+
+  return (
+    <div className="rounded-lg bg-muted/40 p-2.5 space-y-2.5">
+      <div className="flex items-start gap-2.5">
+        {character.avatarUrl && (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={character.avatarUrl}
+            alt=""
+            className="w-12 h-12 rounded-lg object-cover shrink-0"
+          />
+        )}
+        <div className="min-w-0 space-y-0.5">
+          {character.isAdult && (
+            <span className="inline-block text-[10px] px-1.5 py-0.5 rounded bg-destructive text-destructive-foreground">
+              18+ adult persona
+            </span>
+          )}
+          <p className="text-[11px] text-muted-foreground">
+            {character.accessLevel} · {character.visibility} · {character.languages.join(", ")}
+            {character.pendingReports > 0 ? ` · ${character.pendingReports} open reports` : ""}
+          </p>
+        </div>
+      </div>
+
+      <Field label="System prompt">{character.systemPrompt}</Field>
+      <Field label="Welcome message">{character.welcomeMessage}</Field>
+      {character.description && <Field label="Description">{character.description}</Field>}
+      {character.topicsToAvoid.length > 0 && (
+        <Field label="Topics to avoid">{character.topicsToAvoid.join(", ")}</Field>
+      )}
+      {character.genres.length > 0 && <Field label="Genres">{character.genres.join(", ")}</Field>}
+    </div>
+  )
+}
+
 function Banner({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex items-start gap-2 rounded-xl border border-border bg-muted/40 px-3 py-2.5 text-xs text-muted-foreground">
@@ -115,6 +187,7 @@ export default function AdminPage() {
   const [search, setSearch] = useState("")
   const [reportView, setReportView] = useState<"pending" | "resolved">("pending")
   const [note, setNote] = useState<Record<string, string>>({})
+  const [expanded, setExpanded] = useState<string | null>(null)
   const [feedback, setFeedback] = useState<string | null>(null)
 
   const { stats, error: statsError } = useAdminStats()
@@ -319,6 +392,24 @@ export default function AdminPage() {
                     {queueBadge(c).text}
                   </span>
                 </div>
+
+                <button
+                  onClick={() => setExpanded((e) => (e === c.id ? null : c.id))}
+                  className="w-full text-[11px] py-1 rounded-lg bg-muted/60 text-muted-foreground hover:bg-muted flex items-center justify-center gap-1"
+                >
+                  {expanded === c.id ? (
+                    <>
+                      <ChevronUp className="w-3 h-3" /> Hide
+                    </>
+                  ) : (
+                    <>
+                      <ChevronDown className="w-3 h-3" /> Review
+                    </>
+                  )}
+                </button>
+
+                {expanded === c.id && <ReviewPanel id={c.id} />}
+
                 <div className="flex gap-1.5">
                   <button
                     disabled={actions.pending === c.id}

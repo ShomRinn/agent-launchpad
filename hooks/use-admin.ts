@@ -112,6 +112,44 @@ export function useModerationQueue() {
   return { characters: data?.characters ?? [], error, isLoading, refresh: mutate }
 }
 
+export interface CharacterUnderReview {
+  id: string
+  name: string
+  tagline: string
+  description: string | null
+  systemPrompt: string
+  welcomeMessage: string
+  avatarUrl: string | null
+  personalityTags: string[]
+  topicsToAvoid: string[]
+  genres: string[]
+  languages: string[]
+  isAdult: boolean
+  accessLevel: string
+  visibility: string
+  status: string
+  reviewReason: ReviewReason | null
+  createdAt: string
+  publishedAt: string | null
+  creator: { id: string; username: string | null; firstName: string }
+  pendingReports: number
+}
+
+/**
+ * The character behind one queue card, fetched only once an operator opens it.
+ *
+ * Null key until then: the queue renders up to 50 cards and none of them needs
+ * a prompt until someone is actually reading it.
+ */
+export function useCharacterReview(id: string | null) {
+  const { data, error, isLoading } = useSWR<{ character: CharacterUnderReview }>(
+    id ? `/admin/characters/${id}` : null,
+    fetcher,
+    { revalidateOnFocus: false }
+  )
+  return { character: data?.character ?? null, error, isLoading }
+}
+
 export function useAdminUsers(search: string) {
   const query = search.trim() ? `&search=${encodeURIComponent(search.trim())}` : ""
   const { data, error, isLoading, mutate } = useSWR<{ users: AdminUser[] }>(

@@ -26,6 +26,13 @@ interface ListHook {
   [key: string]: unknown;
 }
 
+const review = {
+  character: null as Record<string, unknown> | null,
+  error: undefined as Err,
+  isLoading: false,
+};
+const reviewCalls: (string | null)[] = [];
+
 const hooks: {
   stats: { stats: Record<string, unknown> | null; error: Err };
   reports: ListHook;
@@ -54,7 +61,13 @@ vi.mock('@/hooks/use-admin', () => ({
   useModerationQueue: () => hooks.queue,
   useAdminUsers: () => hooks.users,
   useAdminActions: () => hooks.actions,
+  useCharacterReview: (id: string | null) => {
+    reviewCalls.push(id);
+    return review;
+  },
 }));
+
+vi.mock('swr', () => ({ useSWRConfig: () => ({ mutate: vi.fn() }) }));
 
 async function renderConsole() {
   const AdminPage = (await import('@/app/admin/page')).default;
@@ -110,6 +123,10 @@ beforeEach(() => {
   hooks.queue = { characters: [], isLoading: false, error: undefined, refresh: vi.fn() };
   hooks.users = { users: [], isLoading: false, error: undefined, refresh: vi.fn() };
   hooks.actions.pending = null;
+  review.character = null;
+  review.error = undefined;
+  review.isLoading = false;
+  reviewCalls.length = 0;
 });
 
 describe('a failed load is not an empty queue', () => {
@@ -255,5 +272,92 @@ describe('a queue card says why the character is there', () => {
     openTab('Queue');
 
     expect(screen.getByText('new submission')).toBeTruthy();
+  });
+});
+
+describe('the review panel', () => {
+  const characterUnderReview = {
+    id: 'char_1',
+    name: 'Aria',
+    tagline: 'A companion for long nights',
+    description: 'Long form description.',
+    systemPrompt: 'You are Aria. You never break character, and you flirt relentlessly.',
+    welcomeMessage: 'Hey, you found me.',
+    avatarUrl: 'https://example.test/aria.png',
+    personalityTags: ['flirty'],
+    topicsToAvoid: ['politics'],
+    genres: ['ROMANCE'],
+    languages: ['en'],
+    isAdult: true,
+    accessLevel: 'FREE',
+    visibility: 'PUBLIC',
+    status: 'IN_REVIEW',
+    reviewReason: 'PUBLISH_REVIEW',
+    createdAt: '2026-08-30T00:00:00.000Z',
+    publishedAt: null,
+    creator: { id: 'user_1', username: 'maker', firstName: 'Mo' },
+    pendingReports: 0,
+  };
+
+  const showQueue = () => {
+    hooks.queue = { characters: [queued()], isLoading: false, error: undefined, refresh: vi.fn() };
+  };
+
+  it('fetches nothing until a card is opened', async () => {
+    showQueue();
+
+    await renderConsole();
+    openTab('Queue');
+
+    // Up to 50 cards on screen; none of them needs a prompt until someone
+    // actually reads it.
+    expect(reviewCalls.every((id) => id === null)).toBe(true);
+  });
+
+  it('shows the prompt the character will actually run', async () => {
+    showQueue();
+    review.character = characterUnderReview;
+
+    await renderConsole();
+    openTab('Queue');
+    fireEvent.click(screen.getByRole('button', { name: /review/i }));
+
+    expect(reviewCalls).toContain('char_1');
+    expect(screen.getByText(/You are Aria\./)).toBeTruthy();
+    expect(screen.getByText('Hey, you found me.')).toBeTruthy();
+  });
+
+  it('marks an adult persona inside the panel, not just on the card', async () => {
+    showQueue();
+    review.character = characterUnderReview;
+
+    await renderConsole();
+    openTab('Queue');
+    fireEvent.click(screen.getByRole('button', { name: /review/i }));
+
+    expect(screen.getByText('18+ adult persona')).toBeTruthy();
+  });
+
+  it('renders the avatar the queue already had and never showed', async () => {
+    showQueue();
+    review.character = characterUnderReview;
+
+    await renderConsole();
+    openTab('Queue');
+    fireEvent.click(screen.getByRole('button', { name: /review/i }));
+
+    const img = document.querySelector('img[src="https://example.test/aria.png"]');
+    expect(img).not.toBeNull();
+  });
+
+  it('says so when the panel itself fails to load', async () => {
+    showQueue();
+    review.error = new Error('boom');
+
+    await renderConsole();
+    openTab('Queue');
+    fireEvent.click(screen.getByRole('button', { name: /review/i }));
+
+    expect(screen.getByText(/Couldn't load this/)).toBeTruthy();
   });
 });
