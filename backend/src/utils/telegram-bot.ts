@@ -368,20 +368,34 @@ export interface SendPhotoOptions {
  * Send a photo by URL. Telegram fetches the image directly from the URL,
  * so this avoids re-uploading the bytes via the bot.
  */
-export async function sendPhotoByUrl(
+/**
+ * Send a photo as bytes.
+ *
+ * Replaces sendPhotoByUrl. Generated images are no longer uploaded to our own
+ * storage first, so there is no URL for Telegram to fetch — and nothing of
+ * ours to take down later.
+ *
+ * has_spoiler is appended as the STRING 'true'. Multipart carries strings
+ * only, and a JSON boolean here silently does nothing, which would deliver
+ * every 18+ image unblurred.
+ */
+export async function sendPhotoBytes(
   token: string,
   chatId: number | string,
-  photoUrl: string,
+  photo: Buffer,
   options?: SendPhotoOptions,
 ): Promise<TgMessage> {
-  return callApi<TgMessage>(token, 'sendPhoto', {
-    chat_id: chatId,
-    photo: photoUrl,
-    caption: options?.caption,
-    parse_mode: options?.parse_mode,
-    reply_to_message_id: options?.reply_to_message_id,
-    has_spoiler: options?.has_spoiler,
-  });
+  const formData = new FormData();
+  formData.append('chat_id', chatId.toString());
+  formData.append('photo', new Blob([new Uint8Array(photo)], { type: 'image/jpeg' }), 'photo.jpg');
+  if (options?.caption) formData.append('caption', options.caption);
+  if (options?.parse_mode) formData.append('parse_mode', options.parse_mode);
+  if (options?.reply_to_message_id) {
+    formData.append('reply_to_message_id', options.reply_to_message_id.toString());
+  }
+  if (options?.has_spoiler) formData.append('has_spoiler', 'true');
+
+  return callApiMultipart<TgMessage>(token, 'sendPhoto', formData);
 }
 
 /**

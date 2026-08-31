@@ -10,7 +10,7 @@ import {
   sendMessageDraft,
   sendChatAction,
   sendVoice,
-  sendPhotoByUrl,
+  sendPhotoBytes,
   answerCallbackQuery,
   editMessageText,
   type TgUpdate,
@@ -1588,9 +1588,9 @@ class MessageHandlerService {
     // "Uploading photo" indicator while Replicate runs.
     sendChatAction(botToken, chatId, 'upload_photo').catch(() => {});
 
-    let imageUrl: string;
+    let imageBytes: Buffer;
     try {
-      imageUrl = await this.generatePhotoWithRetry(character, scenePrompt);
+      imageBytes = await this.generatePhotoWithRetry(character, scenePrompt);
     } catch (error) {
       const isImageErr = error instanceof ImageGenError;
       logger.error(
@@ -1612,24 +1612,19 @@ class MessageHandlerService {
       return { handled: true, cleanedText };
     }
 
-    // Telegram's sendPhotoByUrl needs an absolute HTTPS URL — when our storage
-    // backend is local disk it returns relative paths like "/uploads/...". Make
-    // it absolute using the public tunnel/CDN base.
-    const base = (env.CDN_URL || env.TELEGRAM_MINI_APP_URL || '').replace(/\/$/, '');
-    const absoluteImageUrl = /^https?:\/\//i.test(imageUrl)
-      ? imageUrl
-      : (base ? `${base}${imageUrl.startsWith('/') ? '' : '/'}${imageUrl}` : imageUrl);
-
-    // Send the photo. 18+ characters → mark as spoiler so users have to tap.
+    // The bytes go straight to Telegram. There is no URL to make absolute any
+    // more, and no object of ours behind it: nothing generated is stored.
+    //
+    // 18+ characters → mark as spoiler so users have to tap.
     try {
-      await sendPhotoByUrl(botToken, chatId, absoluteImageUrl, {
+      await sendPhotoBytes(botToken, chatId, imageBytes, {
         caption: cleanedText || undefined,
         parse_mode: cleanedText ? 'HTML' : undefined,
         has_spoiler: character.isAdult,
       });
     } catch (error) {
       logger.error(
-        { errorMessage: (error as Error)?.message, characterId: character.characterId, absoluteImageUrl },
+        { errorMessage: (error as Error)?.message, characterId: character.characterId },
         'sendPhoto failed',
       );
       // Photo wasn't delivered — don't charge.
@@ -1686,7 +1681,7 @@ class MessageHandlerService {
   private async generatePhotoWithRetry(
     character: CharacterContext,
     scenePrompt: string,
-  ): Promise<string> {
+  ): Promise<Buffer> {
     try {
       const r = await imageGenService.generate({
         characterId: character.characterId,
@@ -1695,7 +1690,7 @@ class MessageHandlerService {
         isAdult: character.isAdult,
         artStyle: character.artStyle,
       });
-      return r.imageUrl;
+      return r.image;
     } catch (err) {
       const retryable = err instanceof ImageGenError ? err.retryable : false;
       if (!retryable) throw err;
@@ -1710,7 +1705,7 @@ class MessageHandlerService {
         isAdult: character.isAdult,
         artStyle: character.artStyle,
       });
-      return r.imageUrl;
+      return r.image;
     }
   }
 

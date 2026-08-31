@@ -1,6 +1,6 @@
+import sharp from 'sharp';
 import { env } from '../config/index.js';
 import { createChildLogger } from '../utils/logger.js';
-import { uploadFile, generateKey } from '../utils/storage.js';
 import { checkImagePrompt, logRefusal } from './content-safety.js';
 
 const logger = createChildLogger('imagegen-service');
@@ -119,7 +119,14 @@ function instantIdWeightsConfig(artStyle?: string | null): InstantIdWeightsConfi
 
 export interface ImageGenResult {
   /** URL where the saved image lives (S3 or local /uploads). */
-  imageUrl: string;
+  /**
+   * The generated image itself. It used to be uploaded to our own storage and
+   * handed to Telegram as a URL; nothing generated is stored now, so there is
+   * nothing of ours to take down and nothing served under a year-long
+   * immutable cache header.
+   */
+  image: Buffer;
+  contentType: string;
   /** Estimated cost in USD. */
   costUsd: number;
   /** Replicate model identifier actually used. */
@@ -221,8 +228,18 @@ class ImageGenService {
       throw new ImageGenError('Replicate returned empty output');
     }
 
-    // Re-upload to our storage so the URL is durable (Replicate URLs expire).
-    const imageUrl = await this.persistImage(request.characterId, replicateUrl);
+    // Downloaded, not stored. Replicate URLs expire, which used to be the
+    // reason for re-uploading to our own bucket; the bytes now go straight to
+    // Telegram, which becomes the only copy.
+    const res = await fetch(replicateUrl);
+    if (!res.ok) {
+      throw new ImageGenError(`Could not fetch the generated image: ${res.status}`);
+    }
+    const raw = Buffer.from(await res.arrayBuffer());
+
+    // Transcoded to JPEG because that is what sendPhoto handles without
+    // ambiguity; Replicate returns WebP.
+    const image = await sharp(raw).jpeg({ quality: 90 }).toBuffer();
 
     const latencyMs = Date.now() - startTime;
     logger.info(
@@ -236,7 +253,8 @@ class ImageGenService {
     );
 
     return {
-      imageUrl,
+      image,
+      contentType: 'image/jpeg',
       costUsd: env.COST_PER_IMAGE_GENERATION,
       model,
       latencyMs,
@@ -425,20 +443,7 @@ class ImageGenService {
    * Download the generated image from Replicate and re-upload to our storage,
    * so the URL we hand to Telegram outlives the Replicate prediction TTL.
    */
-  private async persistImage(characterId: string, sourceUrl: string): Promise<string> {
-    const res = await fetch(sourceUrl, { signal: AbortSignal.timeout(20_000) });
-    if (!res.ok) {
-      throw new ImageGenError(`Failed to download generated image (${res.status})`);
-    }
 
-    const arrayBuffer = await res.arrayBuffer();
-    const buffer = Buffer.from(arrayBuffer);
-    const contentType = res.headers.get('content-type') ?? 'image/webp';
-    const ext = contentType.includes('png') ? '.png' : contentType.includes('jpeg') ? '.jpg' : '.webp';
-
-    const key = generateKey(`generated/${characterId}`, ext);
-    return uploadFile(key, buffer, contentType);
-  }
 
   private headers(): Record<string, string> {
     return {
