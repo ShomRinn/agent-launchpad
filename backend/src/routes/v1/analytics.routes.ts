@@ -1,4 +1,5 @@
 import { Router, type IRouter, type Request, type Response } from 'express';
+import { canSeeAdult } from '../../utils/content-gate.js';
 import { sendSuccess, sendError, ErrorCodes } from '../../utils/response.js';
 import { authenticateJwt, optionalAuth } from '../../middleware/telegramAuth.js';
 import { analyticsService } from '../../services/analytics.service.js';
@@ -173,7 +174,20 @@ router.get('/analytics/top', optionalAuth, async (req: Request, res: Response) =
       : 'messages';
 
     const top = await analyticsService.getCachedTopCharacters(m, days, limit);
-    sendSuccess(res, { characters: top, metric: m, range });
+
+    // Masked in the route, not the service: getCachedTopCharacters sits behind
+    // one global 15-minute key, so filtering inside it would cache a gated
+    // view for every caller.
+    const viewerCanSeeAdult = canSeeAdult(req.user);
+    sendSuccess(res, {
+      characters: top.map((c) => ({
+        ...c,
+        avatarUrl: c.isAdult && !viewerCanSeeAdult ? null : c.avatarUrl,
+        adultLocked: c.isAdult && !viewerCanSeeAdult,
+      })),
+      metric: m,
+      range,
+    });
   } catch (error) {
     logger.error({ error }, 'Failed to get top characters');
     sendError(res, ErrorCodes.INTERNAL_ERROR, 'Failed to get top characters', 500);

@@ -2,6 +2,7 @@ import { Router, type IRouter, type Request, type Response } from 'express';
 import { z } from 'zod';
 import multer from 'multer';
 import { prisma } from '../../utils/db.js';
+import { canSeeAdult, maskAdult } from '../../utils/content-gate.js';
 import { sendSuccess, sendError, sendPaginated, ErrorCodes } from '../../utils/response.js';
 import { validate } from '../../middleware/validate.js';
 import { authenticateJwt, optionalAuth, requireCreator } from '../../middleware/telegramAuth.js';
@@ -278,6 +279,10 @@ router.get(
       ]);
 
       // ── Response mapping ─────────────────────────────────────────────
+      // 18+ cards stay in the listing; their pictures do not, unless the
+      // caller has answered the age question. See utils/content-gate.ts.
+      const viewerCanSeeAdult = canSeeAdult(req.user);
+
       const mapped = characters.map((c) => {
         const item: Record<string, unknown> = {
           id: c.id,
@@ -309,7 +314,10 @@ router.get(
           };
         }
 
-        return item;
+        return maskAdult(
+          item as unknown as { isAdult: boolean; avatarUrl: string | null; thumbnailUrl: string | null },
+          viewerCanSeeAdult,
+        ) as unknown as Record<string, unknown>;
       });
 
       // ── Cursor for next page ─────────────────────────────────────────
@@ -385,7 +393,13 @@ router.get('/trending', optionalAuth, async (req: Request, res: Response) => {
       await characterCache.setTrendingCharacters(trending);
     }
 
-    sendSuccess(res, { characters: trending });
+    // Masked here rather than in the query: CacheKeys.trendingCharacters() is
+    // one global key with no per-user variance, so a gated read must not be
+    // what gets cached.
+    const viewerCanSeeAdult = canSeeAdult(req.user);
+    sendSuccess(res, {
+      characters: trending.map((c) => maskAdult(c, viewerCanSeeAdult)),
+    });
   } catch (error) {
     logger.error({ error }, 'Failed to get trending characters');
     sendError(res, ErrorCodes.INTERNAL_ERROR, 'Failed to get trending characters', 500);
@@ -530,9 +544,12 @@ router.get('/:id', optionalAuth, async (req: Request<{ id: string }>, res: Respo
       return;
     }
 
-    // Adult-content opt-in gate was removed — the platform is 18+ globally
-    // and every user has already implicitly consented by signing up. Detail
-    // pages are now reachable for every character regardless of is_adult.
+    // The detail page stays reachable for an 18+ character. What an ungated
+    // caller does not get is the imagery and the route into a conversation:
+    // adultLocked below tells the client to draw a placeholder and send the
+    // user to the age question. The bot enforces the conversation itself,
+    // because a deep link reaches it without the Mini App ever loading.
+    const viewerCanSeeAdult = isOwner || canSeeAdult(req.user);
 
     // Check if user has favorited
     let isFavorited = false;
@@ -551,14 +568,17 @@ router.get('/:id', optionalAuth, async (req: Request<{ id: string }>, res: Respo
     // Track view (fire-and-forget)
     analyticsService.trackCharacterView(id, req.user?.id).catch(() => {});
 
+    const adultLocked = character.isAdult && !viewerCanSeeAdult;
+
     sendSuccess(res, {
       character: {
         id: character.id,
         name: character.name,
         tagline: character.tagline,
         description: character.description,
-        avatarUrl: character.avatarUrl,
-        thumbnailUrl: character.thumbnailUrl,
+        avatarUrl: adultLocked ? null : character.avatarUrl,
+        thumbnailUrl: adultLocked ? null : character.thumbnailUrl,
+        adultLocked,
         gradientIndex: character.gradientIndex,
         creator: character.creator,
         botUsername: character.botUsername,

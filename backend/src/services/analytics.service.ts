@@ -665,7 +665,7 @@ class AnalyticsService {
     metric: 'messages' | 'revenue' | 'users' | 'rating' = 'messages',
     days: number = 7,
     limit: number = 20,
-  ): Promise<Array<{ characterId: string; characterName: string; avatarUrl: string | null; value: number }>> {
+  ): Promise<Array<{ characterId: string; characterName: string; avatarUrl: string | null; isAdult: boolean; value: number }>> {
     const since = new Date();
     since.setUTCDate(since.getUTCDate() - days);
     since.setUTCHours(0, 0, 0, 0);
@@ -688,7 +688,11 @@ class AnalyticsService {
     const characterIds = grouped.map((g) => g.characterId);
     const characters = await prisma.character.findMany({
       where: { id: { in: characterIds } },
-      select: { id: true, name: true, avatarUrl: true, avgRating: true },
+      // isAdult so the route can withhold the picture from a caller who has
+      // not answered the age question. Not filtered here: this result sits
+      // under one global cache key, so a gated read must not be what gets
+      // cached for everyone.
+      select: { id: true, name: true, avatarUrl: true, avgRating: true, isAdult: true },
     });
     const charMap = new Map(characters.map((c) => [c.id, c]));
 
@@ -704,6 +708,7 @@ class AnalyticsService {
         characterId: g.characterId,
         characterName: char?.name ?? 'Unknown',
         avatarUrl: char?.avatarUrl ?? null,
+        isAdult: char?.isAdult ?? false,
         value,
       };
     });

@@ -596,11 +596,18 @@ class UserService {
   /**
    * Get user's favorite characters
    */
-  async getUserFavorites(userId: string, page: number = 1, limit: number = 20): Promise<{
+  async getUserFavorites(
+    userId: string,
+    page: number = 1,
+    limit: number = 20,
+    /** False withholds 18+ imagery; the row itself still comes back. */
+    viewerCanSeeAdult: boolean = true,
+  ): Promise<{
     favorites: Array<{
       id: string; name: string; tagline: string; avatarUrl: string | null;
       gradientIndex: number; creatorUsername: string | null; genres: string[];
       hasVoice: boolean; hasPhoto: boolean; avgRating: number; favoritedAt: Date;
+      adultLocked: boolean;
     }>;
     total: number; page: number; limit: number; totalPages: number;
   }> {
@@ -630,7 +637,8 @@ class UserService {
         id: f.character.id,
         name: f.character.name,
         tagline: f.character.tagline,
-        avatarUrl: f.character.avatarUrl,
+        avatarUrl: f.character.isAdult && !viewerCanSeeAdult ? null : f.character.avatarUrl,
+        adultLocked: f.character.isAdult && !viewerCanSeeAdult,
         gradientIndex: f.character.gradientIndex,
         creatorUsername: f.character.creator.username,
         genres: f.character.genres,
