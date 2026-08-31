@@ -203,6 +203,14 @@ class MessageHandlerService {
         return;
       }
 
+      // Same altitude, same reasoning: an 18+ conversation has to be refused
+      // for messages, commands and inline buttons alike. This is the surface a
+      // user reaches from a deep link without the Mini App ever loading, so
+      // the interstitial there cannot be what enforces it.
+      if (fromId !== undefined && (await this.refuseIfUndeclared(characterId, update, fromId))) {
+        return;
+      }
+
       if (update.callback_query) {
         await this.handleCallbackQuery(characterId, update.callback_query);
         return;
@@ -275,6 +283,102 @@ class MessageHandlerService {
     }
 
     return true;
+  }
+
+  /**
+   * Refuse a conversation with an 18+ character until the user has answered
+   * the age question. Returns true when it was refused.
+   *
+   * Fails CLOSED, unlike refuseIfBanned directly above. That one fails open
+   * because a lookup blip there costs one more message from an account we
+   * already decided to ban; a blip here would put a minor in an 18+
+   * conversation. Different cost of being wrong.
+   *
+   * The bot carries its own copy of the question, because a user who arrived
+   * by deep link has never seen the Mini App and pointing them at a button
+   * there would leave them stuck.
+   */
+  private async refuseIfUndeclared(
+    characterId: string,
+    update: TgUpdate,
+    telegramUserId: number,
+  ): Promise<boolean> {
+    // The answers to the question itself must get through the gate.
+    const callbackData = update.callback_query?.data ?? '';
+    if (callbackData === 'age:yes' || callbackData === 'age:no') return false;
+
+    // Cheapest check first: nobody is asked their age to talk to a SFW bot.
+    let character;
+    try {
+      character = await prisma.character.findUnique({
+        where: { id: characterId },
+        select: { isAdult: true },
+      });
+    } catch (error) {
+      logger.error({ error, characterId }, 'Age gate could not read the character');
+      return true;
+    }
+    if (!character?.isAdult) return false;
+
+    let user;
+    try {
+      // Read-only, like refuseIfBanned: an unknown Telegram id is gated
+      // without creating a row, so first contact stays first contact.
+      user = await userService.getUserByTelegramId(BigInt(telegramUserId));
+    } catch (error) {
+      logger.error({ error, characterId, telegramUserId }, 'Age gate lookup failed');
+      return true;
+    }
+
+    if (user?.ageDeclaredAt && user.isAdultEnabled) return false;
+
+    const botToken = await this.getBotToken(characterId);
+    if (!botToken) return true;
+
+    try {
+      if (update.callback_query) {
+        await answerCallbackQuery(botToken, update.callback_query.id, {
+          text: 'This character is 18+. Confirm your age first.',
+          show_alert: true,
+        });
+      } else if (
+        update.message?.chat.id !== undefined &&
+        (await this.claimAgeNotice(characterId, telegramUserId))
+      ) {
+        await sendMessage(botToken, {
+          chat_id: update.message.chat.id,
+          text: 'This character is for adults only. Are you 18 or older?',
+          reply_markup: {
+            inline_keyboard: [
+              [{ text: 'I am 18 or older', callback_data: 'age:yes' }],
+              [{ text: 'I am under 18', callback_data: 'age:no' }],
+            ],
+          },
+        });
+      }
+    } catch (error) {
+      logger.warn({ error, characterId, telegramUserId }, 'Could not deliver the age question');
+    }
+
+    return true;
+  }
+
+  /** One age question per user per character per hour. */
+  private async claimAgeNotice(characterId: string, telegramUserId: number): Promise<boolean> {
+    try {
+      const claimed = await redis.set(
+        `age-notice:${characterId}:${telegramUserId}`,
+        '1',
+        'EX',
+        3600,
+        'NX',
+      );
+      return claimed === 'OK';
+    } catch {
+      // Closed, as with the suspension notice: a Redis blip costs a prompt,
+      // not a flood.
+      return false;
+    }
   }
 
   /** One suspension notice per user per character per hour. */
@@ -1044,6 +1148,8 @@ class MessageHandlerService {
         await this.handleBuyEnergyCallback(characterId, botToken, query);
       } else if (data === 'view_profile') {
         await this.handleViewProfileCallback(characterId, botToken, query);
+      } else if (data === 'age:yes' || data === 'age:no') {
+        await this.handleAgeDeclarationCallback(characterId, botToken, query, data === 'age:yes');
       } else {
         // Unknown callback — just acknowledge
         await answerCallbackQuery(botToken, query.id);
@@ -1284,6 +1390,49 @@ class MessageHandlerService {
   /**
    * "View Profile" button — acknowledge and direct to Mini App.
    */
+  /**
+   * The user's answer to the age question, given in the bot.
+   *
+   * Writes through the same service the Mini App route uses, so there is one
+   * place that records a declaration. A "no" is recorded too — it is an
+   * answer, and it stops the bot asking again on the next message.
+   */
+  private async handleAgeDeclarationCallback(
+    characterId: string,
+    botToken: string,
+    query: TgCallbackQuery,
+    isAdult: boolean,
+  ): Promise<void> {
+    // getOrCreate here, not the read-only lookup the gate uses: this is the
+    // point where a first-contact user acquires a row to record against.
+    // getOrCreateUser reads its identity fields off message.from, so the
+    // callback's own `from` is passed in that shape.
+    const user = await this.getOrCreateUser(query.from.id, { from: query.from } as TgMessage);
+    if (!user) {
+      await answerCallbackQuery(botToken, query.id, {
+        text: 'Something went wrong. Please try again.',
+      });
+      return;
+    }
+
+    await userService.recordAgeDeclaration(user.id, isAdult);
+
+    await answerCallbackQuery(botToken, query.id, {
+      text: isAdult ? 'Thanks — send that again.' : 'No problem.',
+    });
+
+    if (query.message?.chat.id) {
+      await sendMessage(botToken, {
+        chat_id: query.message.chat.id,
+        text: isAdult
+          ? 'Thanks. Send your message again and we can carry on.'
+          : "No problem — this character is 18+, so we'll stop here. Tap the button above if that changes.",
+      }).catch(() => {});
+    }
+
+    logger.info({ characterId, userId: user.id, isAdult }, 'Age declaration recorded from the bot');
+  }
+
   private async handleViewProfileCallback(
     characterId: string,
     botToken: string,
