@@ -18,8 +18,11 @@ import {
   RefreshCw,
   Loader2,
   AlertCircle,
+  Lock,
 } from "lucide-react"
 import { BottomNav, gradients, genreColors, genreEmojis, EnergyPill } from "@/components/app-shell"
+import { useAuth } from "@/lib/telegram/auth"
+import { canViewAdultContent } from "@/lib/telegram/permissions"
 import { useTranslation } from "@/lib/i18n"
 import { ScrollRow } from "@/components/scroll-row"
 import {
@@ -168,7 +171,15 @@ const GridCard = memo(function GridCard({ character }: { character: ApiCharacter
       style={{ height: 200 }}
     >
       <div className={`relative h-[55%] flex items-center justify-center ${character.avatarUrl ? "" : `bg-gradient-to-br ${gradient}`}`}>
-        {character.avatarUrl ? (
+        {/* An 18+ card stays in the catalog; its picture is withheld by the
+            API rather than blurred in CSS, so there is no real URL sitting in
+            the response to un-blur. This is what the reader sees instead. */}
+        {character.adultLocked ? (
+          <div className="flex flex-col items-center gap-1 blur-[1px]">
+            <Lock className="w-5 h-5 text-white/70" />
+            <span className="text-3xl font-bold text-white/40 select-none">{initials}</span>
+          </div>
+        ) : character.avatarUrl ? (
           <img src={character.thumbnailUrl || character.avatarUrl} alt={character.name} className="w-full h-full object-cover" />
         ) : (
           <span className="text-3xl font-bold text-white/90">{initials}</span>
@@ -226,7 +237,9 @@ const ListCard = memo(function ListCard({ character }: { character: ApiCharacter
       className="flex items-center gap-3 bg-card rounded-xl p-3 transition-colors hover:bg-card/80 cursor-pointer"
     >
       <div className={`relative w-12 h-12 rounded-xl flex items-center justify-center shrink-0 overflow-hidden ${character.avatarUrl ? "" : `bg-gradient-to-br ${gradient}`}`}>
-        {character.avatarUrl ? (
+        {character.adultLocked ? (
+          <Lock className="w-4 h-4 text-white/70" />
+        ) : character.avatarUrl ? (
           <img src={character.thumbnailUrl || character.avatarUrl} alt={character.name} className="w-full h-full object-cover" />
         ) : (
           <span className="text-lg font-bold text-white/90">{initials}</span>
@@ -305,6 +318,7 @@ export default function CatalogPage() {
   const [selectedGenre, setSelectedGenre] = useState("All")
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid")
   const [showFilters, setShowFilters] = useState(false)
+  const { user } = useAuth()
   const [show18Plus, setShow18Plus] = useState(false)
   const [accessFilters, setAccessFilters] = useState<Set<string>>(new Set())
   const [capFilters, setCapFilters] = useState<Set<string>>(new Set())
@@ -493,15 +507,20 @@ export default function CatalogPage() {
                 ))}
               </div>
             </div>
-            <div className="flex items-center justify-between">
-              <span className="text-xs">{t('catalog.show18Plus')}</span>
-              <button
-                onClick={() => setShow18Plus(!show18Plus)}
-                className={`w-10 h-5 rounded-full transition-colors ${show18Plus ? "bg-primary" : "bg-muted"}`}
-              >
-                <div className={`w-4 h-4 rounded-full bg-white shadow-sm transition-transform ${show18Plus ? "translate-x-5" : "translate-x-0.5"}`} />
-              </button>
-            </div>
+            {/* Only offered to someone it works for. The server ignores
+                ?isAdult=true from an undeclared caller, so leaving the switch
+                on screen would be a control that visibly does nothing. */}
+            {canViewAdultContent(user) && (
+              <div className="flex items-center justify-between">
+                <span className="text-xs">{t('catalog.show18Plus')}</span>
+                <button
+                  onClick={() => setShow18Plus(!show18Plus)}
+                  className={`w-10 h-5 rounded-full transition-colors ${show18Plus ? "bg-primary" : "bg-muted"}`}
+                >
+                  <div className={`w-4 h-4 rounded-full bg-white shadow-sm transition-transform ${show18Plus ? "translate-x-5" : "translate-x-0.5"}`} />
+                </button>
+              </div>
+            )}
           </div>
         )}
 

@@ -101,3 +101,16 @@ describe('the age gate', () => {
     expect(screen.queryByText('ageGate.title')).toBeNull();
   });
 });
+
+describe('canViewAdultContent', () => {
+  it('needs the declaration, not just the flag', async () => {
+    const { canViewAdultContent } = await import('@/lib/telegram/permissions');
+
+    // The flag alone is what the old self-serve toggle could set, with nothing
+    // behind it — it must not be enough on its own.
+    expect(canViewAdultContent({ isAdultEnabled: true, ageDeclaredAt: null } as never)).toBe(false);
+    expect(canViewAdultContent({ isAdultEnabled: false, ageDeclaredAt: '2026-09-01' } as never)).toBe(false);
+    expect(canViewAdultContent({ isAdultEnabled: true, ageDeclaredAt: '2026-09-01' } as never)).toBe(true);
+    expect(canViewAdultContent(null)).toBe(false);
+  });
+});

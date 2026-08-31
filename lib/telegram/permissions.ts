@@ -63,7 +63,9 @@ export function hasPermission(user: AuthUser | null, permission: Permission): bo
  * Check if user can view adult content
  */
 export function canViewAdultContent(user: AuthUser | null): boolean {
-  return user?.isAdultEnabled ?? false;
+  // Both halves, matching canSeeAdult on the server. The flag alone could be
+  // set by the old self-serve toggle with nothing behind it.
+  return !!user && user.ageDeclaredAt !== null && user.isAdultEnabled;
 }
 
 /**

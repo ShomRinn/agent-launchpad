@@ -21,6 +21,8 @@ export interface ApiCharacter {
   genres: string[]
   languages: string[]
   isAdult: boolean
+  /** True when the viewer has not passed the age gate: imagery is withheld. */
+  adultLocked?: boolean
   hasVoice: boolean
   hasPhoto: boolean
   accessLevel: "FREE" | "PLUS_ONLY"
@@ -66,6 +68,8 @@ export interface ApiCharacterDetail {
   genres: string[]
   languages: string[]
   isAdult: boolean
+  /** True when the viewer has not passed the age gate: imagery is withheld. */
+  adultLocked?: boolean
   hasVoice: boolean
   hasPhoto: boolean
   accessLevel: "FREE" | "PLUS_ONLY"
