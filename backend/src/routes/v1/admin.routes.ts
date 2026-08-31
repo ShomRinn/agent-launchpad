@@ -260,11 +260,17 @@ router.post('/users/:id/unban', async (req: Request<{ id: string }>, res: Respon
  */
 router.get('/characters/queue', async (req: Request, res: Response) => {
   try {
+    const page = parsePage(req.query.page);
     const limit = parseLimit(req.query.limit, { def: 20, max: 50 });
 
-    const characters = await prisma.character.findMany({
+    // No page parameter at any layer meant queue item 51 was unreachable —
+    // not just from the console, but from curl. The other two list endpoints
+    // have taken a page from the start.
+    const [characters, total] = await Promise.all([
+      prisma.character.findMany({
       where: { status: 'IN_REVIEW' },
       orderBy: { updatedAt: 'asc' },
+      skip: (page - 1) * limit,
       take: limit,
       select: {
         id: true,
@@ -281,13 +287,16 @@ router.get('/characters/queue', async (req: Request, res: Response) => {
         creator: { select: { id: true, username: true, firstName: true } },
         _count: { select: { reports: { where: { status: 'PENDING' } } } },
       },
-    });
+      }),
+      prisma.character.count({ where: { status: 'IN_REVIEW' } }),
+    ]);
 
     sendSuccess(res, {
       characters: characters.map(({ _count, ...c }) => ({
         ...c,
         pendingReports: _count.reports,
       })),
+      pagination: { page, limit, total, hasMore: page * limit < total },
     });
   } catch (error) {
     logger.error({ error }, 'Failed to get moderation queue');

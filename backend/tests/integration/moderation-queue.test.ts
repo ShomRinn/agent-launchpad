@@ -94,4 +94,42 @@ describe('moderation queue is reachable', () => {
     expect(res.body.data.pendingReviews).toBe(1);
     expect(res.body.data.totalReports).toBe(1);
   });
+
+  it('reaches past the first page of the queue', async () => {
+    const creator = await makeUser({ isCreator: true });
+    const ids: string[] = [];
+    for (let i = 0; i < 3; i += 1) {
+      const c = await makeCharacter(creator, { name: `Queued ${i} ${Date.now()}` });
+      await prisma.character.update({ where: { id: c.id }, data: { status: 'IN_REVIEW' } });
+      ids.push(c.id);
+    }
+
+    const admin = await makeUser({ telegramId: 900_001 });
+    const auth = await authHeader(admin);
+
+    const first = await request(app)
+      .get(`${API}/admin/characters/queue?limit=2&page=1`)
+      .set('Authorization', auth);
+    expect(first.status).toBe(200);
+    expect(first.body.data.characters).toHaveLength(2);
+    expect(first.body.data.pagination.hasMore).toBe(true);
+    expect(first.body.data.pagination.total).toBe(3);
+
+    const second = await request(app)
+      .get(`${API}/admin/characters/queue?limit=2&page=2`)
+      .set('Authorization', auth);
+    expect(second.status).toBe(200);
+
+    // Without a skip, page 2 returned the same first two rows forever and the
+    // rest of the queue was unreachable at every layer, curl included.
+    expect(second.body.data.characters).toHaveLength(1);
+    expect(second.body.data.pagination.hasMore).toBe(false);
+
+    const seen = [
+      ...(first.body.data.characters as Array<{ id: string }>).map((c) => c.id),
+      ...(second.body.data.characters as Array<{ id: string }>).map((c) => c.id),
+    ];
+    expect(new Set(seen).size).toBe(3);
+    for (const id of ids) expect(seen).toContain(id);
+  });
 });
