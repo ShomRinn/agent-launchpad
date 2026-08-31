@@ -278,6 +278,65 @@ router.get('/characters/queue', async (req: Request, res: Response) => {
 });
 
 /**
+ * GET /api/v1/admin/characters/:id
+ *
+ * Everything a moderation decision needs. Approve is the console's only
+ * publishing action and it validates nothing, and the queue card carried a
+ * name, a tagline and an 18+ boolean — so an adult persona was approved off a
+ * one-line summary of itself. This serves the prompt the character will
+ * actually run.
+ *
+ * Registered here on purpose: Express matches in registration order, and
+ * /characters/queue above must keep winning over this :id route. Putting this
+ * any earlier makes the moderation queue resolve with id='queue'.
+ *
+ * A separate admin route rather than an admin bypass inside the public
+ * GET /characters/:id, which 404s a non-PUBLISHED character for a non-owner
+ * and gates systemPrompt behind an isOwner check — a bypass would mean two new
+ * branches in a public authorization path.
+ */
+router.get('/characters/:id', async (req: Request<{ id: string }>, res: Response) => {
+  try {
+    const character = await prisma.character.findUnique({
+      where: { id: req.params.id },
+      select: {
+        id: true,
+        name: true,
+        tagline: true,
+        description: true,
+        systemPrompt: true,
+        welcomeMessage: true,
+        avatarUrl: true,
+        personalityTags: true,
+        topicsToAvoid: true,
+        genres: true,
+        languages: true,
+        isAdult: true,
+        accessLevel: true,
+        visibility: true,
+        status: true,
+        reviewReason: true,
+        createdAt: true,
+        publishedAt: true,
+        creator: { select: { id: true, username: true, firstName: true } },
+        _count: { select: { reports: { where: { status: 'PENDING' } } } },
+      },
+    });
+
+    if (!character || character.status === 'DELETED') {
+      sendError(res, ErrorCodes.NOT_FOUND, 'Character not found', 404);
+      return;
+    }
+
+    const { _count, ...rest } = character;
+    sendSuccess(res, { character: { ...rest, pendingReports: _count.reports } });
+  } catch (error) {
+    logger.error({ error }, 'Failed to load character for review');
+    sendError(res, ErrorCodes.INTERNAL_ERROR, 'Failed to load character', 500);
+  }
+});
+
+/**
  * POST /api/v1/admin/characters/:id/approve
  */
 router.post('/characters/:id/approve', async (req: Request<{ id: string }>, res: Response) => {
