@@ -7,6 +7,7 @@ import { AuthBoundary } from '@/components/auth';
 import { SessionActivityTracker } from '@/components/session';
 import { LoginScreen } from '@/components/login-screen';
 import { OpenInTelegram } from '@/components/open-in-telegram';
+import { AgeGate } from '@/components/age-gate';
 import { SettingsProvider } from '@/lib/settings';
 
 interface ProvidersProps {
@@ -49,7 +50,9 @@ export function Providers({ children }: ProvidersProps) {
             <AuthBoundary>
               <AuthGate>
                 <SessionActivityTracker />
-                {children}
+                {/* Inside AuthGate: the question needs a user to record the
+                    answer against, and it is asked once rather than per page. */}
+                <AgeGate>{children}</AgeGate>
               </AuthGate>
             </AuthBoundary>
           </AuthProvider>

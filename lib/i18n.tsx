@@ -12,6 +12,17 @@ const translations: Record<string, Record<string, string>> = {
     'nav.profile': 'Profile',
     'nav.admin': 'Admin',
 
+    // Age gate
+    'ageGate.title': 'Confirm your age',
+    'ageGate.body': 'Some characters here are for adults only. Tell us whether you are 18 or older — you can change this later in your profile.',
+    'ageGate.yes': 'I am 18 or older',
+    'ageGate.no': 'I am under 18',
+    'ageGate.saving': 'Saving…',
+    'ageGate.changeLater': 'You can change this any time in Profile.',
+    'ageGate.failed': "Couldn't save that. Try again.",
+    'ageGate.locked': 'Confirm your age to see this character.',
+    'ageGate.lockedShort': '18+',
+
     // Profile
     'profile.memberSince': 'Member since',
     'profile.todaysMessages': "Today's Messages",
@@ -365,6 +376,17 @@ const translations: Record<string, Record<string, string>> = {
     'nav.earnings': 'Доходы',
     'nav.profile': 'Профиль',
     'nav.admin': 'Админ',
+
+    // Age gate
+    'ageGate.title': 'Подтверди возраст',
+    'ageGate.body': 'Часть персонажей здесь только для взрослых. Скажи, есть ли тебе 18 — это можно поменять позже в профиле.',
+    'ageGate.yes': 'Мне есть 18',
+    'ageGate.no': 'Мне нет 18',
+    'ageGate.saving': 'Сохраняем…',
+    'ageGate.changeLater': 'Поменять можно в любой момент в профиле.',
+    'ageGate.failed': 'Не удалось сохранить. Попробуй ещё раз.',
+    'ageGate.locked': 'Подтверди возраст, чтобы увидеть этого персонажа.',
+    'ageGate.lockedShort': '18+',
 
     // Profile
     'profile.memberSince': 'Участник с',
