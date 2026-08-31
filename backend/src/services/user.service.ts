@@ -28,6 +28,7 @@ export interface UserProfile {
   creatorVerified: boolean;
   creatorBio: string | null;
   isAdultEnabled: boolean;
+  ageDeclaredAt: Date | null;
   createdAt: Date;
   // Energy info
   dailyEnergyRemaining: number;
@@ -49,7 +50,6 @@ export interface UserStats {
 }
 
 export interface UpdateProfileInput {
-  isAdultEnabled?: boolean;
   languageCode?: string;
   creatorBio?: string;
 }
@@ -145,6 +145,7 @@ class UserService {
       creatorVerified: user.creatorVerified,
       creatorBio: user.creatorBio,
       isAdultEnabled: user.isAdultEnabled,
+      ageDeclaredAt: user.ageDeclaredAt,
       createdAt: user.createdAt,
       dailyEnergyRemaining,
       bonusEnergy: user.bonusEnergy,
@@ -215,17 +216,23 @@ class UserService {
   }
 
   /**
-   * Enable adult content for user
+   * Record a user's answer to the age question.
+   *
+   * Replaces enable/disableAdultContent, which went through updateProfile and
+   * so wrote a preference nobody had been asked for. Both answers are recorded:
+   * "no" is a declaration too, and the timestamp is what stops the app asking
+   * again on every launch. It is re-stamped on each answer, so it means "when
+   * they last answered", and it is never cleared except on account deletion.
    */
-  async enableAdultContent(userId: string): Promise<User> {
-    return this.updateProfile(userId, { isAdultEnabled: true });
-  }
+  async recordAgeDeclaration(userId: string, isAdult: boolean): Promise<User> {
+    const user = await prisma.user.update({
+      where: { id: userId },
+      data: { ageDeclaredAt: new Date(), isAdultEnabled: isAdult },
+    });
 
-  /**
-   * Disable adult content for user
-   */
-  async disableAdultContent(userId: string): Promise<User> {
-    return this.updateProfile(userId, { isAdultEnabled: false });
+    await this.invalidateUserCache(userId);
+
+    return user;
   }
 
   /**

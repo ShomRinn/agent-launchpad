@@ -68,6 +68,7 @@ async function main() {
         bonusEnergy: 100,
         isCreator: false,
         isAdultEnabled: true,
+        ageDeclaredAt: new Date(),
       },
     }),
     prisma.user.create({
@@ -101,6 +102,7 @@ async function main() {
         creatorVerified: true,
         creatorBio: 'AI character designer specializing in fantasy and adventure companions.',
         isAdultEnabled: true,
+        ageDeclaredAt: new Date(),
       },
     }),
     prisma.user.create({
@@ -136,6 +138,7 @@ async function main() {
         creatorVerified: false,
         creatorBio: 'Anime-inspired character creator from Tokyo.',
         isAdultEnabled: true,
+        ageDeclaredAt: new Date(),
       },
     }),
     // More regular users
@@ -168,6 +171,7 @@ async function main() {
         bonusEnergy: 200,
         isCreator: false,
         isAdultEnabled: true,
+        ageDeclaredAt: new Date(),
       },
     }),
   ]);

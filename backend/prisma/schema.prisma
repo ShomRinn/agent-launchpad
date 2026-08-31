@@ -114,7 +114,12 @@ model User {
   creatorBio      String?   @map("creator_bio")
 
   // Settings
+  // isAdultEnabled is the ANSWER; ageDeclaredAt is the fact that a question was
+  // asked and answered. Both are required to see adult content, so a row that
+  // predates the gate — where the flag could be flipped by a plain profile
+  // update, having asserted nothing — is inert without a backfill.
   isAdultEnabled       Boolean   @default(false) @map("is_adult_enabled")
+  ageDeclaredAt        DateTime? @map("age_declared_at")
   notificationsEnabled Boolean   @default(true)  @map("notifications_enabled")
   isBanned             Boolean   @default(false) @map("is_banned")
   banReason       String?   @map("ban_reason")

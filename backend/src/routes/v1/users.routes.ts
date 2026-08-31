@@ -17,8 +17,9 @@ const router: IRouter = Router();
 router.use(authenticateJwt);
 
 // Validation schemas
+// isAdultEnabled is deliberately absent: it is written only by the age
+// declaration route below, so it cannot be set without an answer behind it.
 const updateProfileSchema = z.object({
-  isAdultEnabled: z.boolean().optional(),
   notificationsEnabled: z.boolean().optional(),
   languageCode: z.string().length(2).optional(),
   creatorBio: z.string().max(500).optional(),
@@ -242,49 +243,37 @@ router.put(
   }
 );
 
-/**
- * POST /api/v1/users/me/adult-content/enable
- * Enable adult content access
- */
-router.post('/me/adult-content/enable', async (req: Request, res: Response) => {
-  try {
-    if (!req.user) {
-      sendError(res, ErrorCodes.UNAUTHORIZED, 'Not authenticated', 401);
-      return;
-    }
-
-    const user = await userService.enableAdultContent(req.user.id);
-
-    sendSuccess(res, {
-      message: 'Adult content enabled',
-      isAdultEnabled: user.isAdultEnabled,
-    });
-  } catch (error) {
-    logger.error({ error }, 'Failed to enable adult content');
-    sendError(res, ErrorCodes.INTERNAL_ERROR, 'Failed to enable adult content', 500);
-  }
+const ageDeclarationSchema = z.object({
+  isAdult: z.boolean(),
 });
 
 /**
- * POST /api/v1/users/me/adult-content/disable
- * Disable adult content access
+ * POST /api/v1/users/me/age-declaration
+ *
+ * Records the user's answer to "are you 18 or older". Replaces
+ * /adult-content/enable and /disable, which took no body at all and so let a
+ * client switch the flag on without anyone being asked anything.
+ *
+ * z.boolean(), not z.literal(true): "no" is an answer and has to be
+ * recordable, otherwise the app asks again on every launch.
  */
-router.post('/me/adult-content/disable', async (req: Request, res: Response) => {
+router.post('/me/age-declaration', validate({ body: ageDeclarationSchema }), async (req: Request, res: Response) => {
   try {
     if (!req.user) {
       sendError(res, ErrorCodes.UNAUTHORIZED, 'Not authenticated', 401);
       return;
     }
 
-    const user = await userService.disableAdultContent(req.user.id);
+    const { isAdult } = req.body as { isAdult: boolean };
+    const user = await userService.recordAgeDeclaration(req.user.id, isAdult);
 
     sendSuccess(res, {
-      message: 'Adult content disabled',
       isAdultEnabled: user.isAdultEnabled,
+      ageDeclaredAt: user.ageDeclaredAt,
     });
   } catch (error) {
-    logger.error({ error }, 'Failed to disable adult content');
-    sendError(res, ErrorCodes.INTERNAL_ERROR, 'Failed to disable adult content', 500);
+    logger.error({ error }, 'Failed to record age declaration');
+    sendError(res, ErrorCodes.INTERNAL_ERROR, 'Failed to record age declaration', 500);
   }
 });
 
@@ -525,6 +514,11 @@ router.delete('/me', async (req: Request, res: Response) => {
           isBanned: true,
           banReason: 'Account deleted by user',
           notificationsEnabled: false,
+          // An age declaration is personal data about a person; it must not
+          // survive their deletion. Clearing the flag with it keeps the pair
+          // coherent for the row that stays behind.
+          ageDeclaredAt: null,
+          isAdultEnabled: false,
         },
       });
 

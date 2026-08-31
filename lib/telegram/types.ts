@@ -114,6 +114,8 @@ export interface AuthUser {
   isCreator: boolean;
   creatorVerified: boolean;
   isAdultEnabled: boolean;
+  /** When the user last answered the age question. Null means never asked. */
+  ageDeclaredAt: string | null;
   createdAt: string;
   dailyEnergyUsed?: number;
   bonusEnergy?: number;

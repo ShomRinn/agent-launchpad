@@ -59,6 +59,7 @@ export interface AuthUser {
   isCreator: boolean;
   creatorVerified: boolean;
   isAdultEnabled: boolean;
+  ageDeclaredAt: Date | null;
   createdAt: Date;
   dailyEnergyUsed: number;
   bonusEnergy: number;
@@ -454,6 +455,7 @@ class AuthService {
       isCreator: user.isCreator,
       creatorVerified: user.creatorVerified,
       isAdultEnabled: user.isAdultEnabled,
+      ageDeclaredAt: user.ageDeclaredAt,
       createdAt: user.createdAt,
       dailyEnergyUsed: user.dailyEnergyUsed,
       bonusEnergy: user.bonusEnergy,

@@ -13,6 +13,8 @@ export async function makeUser(
     isPlus: boolean;
     isCreator: boolean;
     isBanned: boolean;
+    isAdultEnabled: boolean;
+    ageDeclaredAt: Date | null;
     bonusEnergy: number;
     dailyEnergyUsed: number;
   }> = {}
@@ -27,6 +29,8 @@ export async function makeUser(
       isPlus: overrides.isPlus ?? false,
       isCreator: overrides.isCreator ?? false,
       isBanned: overrides.isBanned ?? false,
+      isAdultEnabled: overrides.isAdultEnabled ?? false,
+      ageDeclaredAt: overrides.ageDeclaredAt ?? null,
       bonusEnergy: overrides.bonusEnergy ?? 0,
       dailyEnergyUsed: overrides.dailyEnergyUsed ?? 0,
     },
@@ -35,7 +39,14 @@ export async function makeUser(
 
 export async function makeCharacter(
   creator: User,
-  overrides: Partial<{ name: string; botToken: string; status: string }> = {}
+  overrides: Partial<{
+    name: string;
+    botToken: string;
+    status: string;
+    isAdult: boolean;
+    genres: string[];
+    avatarUrl: string | null;
+  }> = {}
 ): Promise<Character> {
   const name = overrides.name ?? `Character ${nextId()}`;
 
@@ -48,6 +59,12 @@ export async function makeCharacter(
       systemPrompt: 'You are a test character used only by the integration suite.',
       welcomeMessage: 'Hello from the test suite.',
       status: (overrides.status ?? 'PUBLISHED') as Character['status'],
+      isAdult: overrides.isAdult ?? false,
+      // makeCharacter left genres empty, which is the ONLY thing
+      // validateForPublish rejects for this fixture — so a publish test would
+      // 400 on validation and look like the guard under test had fired.
+      genres: (overrides.genres ?? []) as Character['genres'],
+      ...(overrides.avatarUrl !== undefined ? { avatarUrl: overrides.avatarUrl } : {}),
       ...(overrides.botToken ? { botToken: encrypt(overrides.botToken) } : {}),
     },
   });
