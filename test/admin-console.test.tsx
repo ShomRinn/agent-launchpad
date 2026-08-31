@@ -483,3 +483,44 @@ describe('reaching past the first page', () => {
     expect(loadMore).toHaveBeenCalled();
   });
 });
+
+describe('taking a live character down without closing the report', () => {
+  it('pauses the character and leaves the report open', async () => {
+    hooks.reports = { ...emptyList('reports', [pendingReport()]), error: undefined };
+
+    await renderConsole();
+    fireEvent.click(screen.getByRole('button', { name: /pause now/i }));
+
+    // Every other control on this card resolves the report, which stamps a
+    // decision the operator has not made yet.
+    expect(hooks.actions.suspendCharacter).toHaveBeenCalled();
+    expect((hooks.actions.suspendCharacter as ReturnType<typeof vi.fn>).mock.calls[0]![0]).toBe(
+      'char_1',
+    );
+    expect(hooks.actions.resolveReport).not.toHaveBeenCalled();
+  });
+
+  it('sends the operator note as the reason when there is one', async () => {
+    hooks.reports = { ...emptyList('reports', [pendingReport()]), error: undefined };
+
+    await renderConsole();
+    fireEvent.change(screen.getByPlaceholderText('Note (optional)'), {
+      target: { value: 'legal ping, checking' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /pause now/i }));
+
+    expect((hooks.actions.suspendCharacter as ReturnType<typeof vi.fn>).mock.calls[0]![1]).toBe(
+      'legal ping, checking',
+    );
+  });
+
+  it('is not offered when the character is already dark', async () => {
+    const r = pendingReport();
+    r.character.status = 'PAUSED';
+    hooks.reports = { ...emptyList('reports', [r]), error: undefined };
+
+    await renderConsole();
+
+    expect(screen.queryByRole('button', { name: /pause now/i })).toBeNull();
+  });
+});

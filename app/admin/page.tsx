@@ -378,6 +378,28 @@ export default function AdminPage() {
                         )
                       })}
                     </div>
+
+                    {/* Offline now, judge later. Every other control here
+                        closes the report, which stamps a resolution the
+                        operator has not decided yet — during a brigade or a
+                        legal ping that is the wrong shape. Only offered while
+                        the character is actually live. */}
+                    {r.character.status === "PUBLISHED" && (
+                      <button
+                        disabled={actions.isPending(r.character.id)}
+                        onClick={() =>
+                          act(
+                            actions.suspendCharacter(
+                              r.character.id,
+                              note[r.id]?.trim() || `Paused while report ${r.id} is reviewed`
+                            )
+                          )
+                        }
+                        className="w-full text-[11px] py-1.5 rounded-lg border border-border text-muted-foreground hover:bg-muted disabled:opacity-50"
+                      >
+                        Pause now, decide later
+                      </button>
+                    )}
                   </>
                 )}
               </div>
