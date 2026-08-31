@@ -21,6 +21,7 @@ import {
   Loader2,
   CreditCard,
   Crown,
+  ShieldAlert,
 } from "lucide-react"
 import { BottomNav } from "@/components/app-shell"
 import { apiClient } from "@/lib/telegram/api"
@@ -343,6 +344,7 @@ const LANGUAGES = [
 ]
 
 function SettingsSection() {
+  const { user, refreshUser } = useAuth()
   const { t } = useTranslation()
   const { theme, setTheme, language, setLanguage } = useSettings()
   const { openTelegramLink } = useTelegram()
@@ -369,6 +371,20 @@ function SettingsSection() {
       return next
     })
   }, [])
+
+  /**
+   * The age answer, changeable.
+   *
+   * The interstitial tells the user they can change this here, and someone who
+   * answered "no" has no other way back — the question is only asked once.
+   */
+  const handleAdultToggle = useCallback(() => {
+    const next = !(user as { isAdultEnabled?: boolean } | null)?.isAdultEnabled
+    apiClient
+      .post('/users/me/age-declaration', { isAdult: next })
+      .then(() => refreshUser())
+      .catch(() => {})
+  }, [user, refreshUser])
 
   const handleThemeToggle = useCallback(() => {
     setTheme(theme === "dark" ? "light" : "dark")
@@ -421,6 +437,28 @@ function SettingsSection() {
             </div>
             <div className={`w-10 h-6 rounded-full p-0.5 transition-colors ${notifications ? "bg-primary" : "bg-muted"}`}>
               <div className={`w-5 h-5 rounded-full bg-white transition-transform ${notifications ? "translate-x-4" : "translate-x-0"}`} />
+            </div>
+          </button>
+
+          {/* Adult content */}
+          <button
+            onClick={handleAdultToggle}
+            className="w-full flex items-center justify-between p-3 hover:bg-muted/50 transition-colors"
+          >
+            <div className="flex items-center gap-3">
+              <ShieldAlert className="w-4 h-4 text-muted-foreground" />
+              <span className="text-sm">{t('profile.adultContent')}</span>
+            </div>
+            <div
+              className={`w-10 h-6 rounded-full p-0.5 transition-colors ${
+                (user as { isAdultEnabled?: boolean } | null)?.isAdultEnabled ? "bg-primary" : "bg-muted"
+              }`}
+            >
+              <div
+                className={`w-5 h-5 rounded-full bg-white transition-transform ${
+                  (user as { isAdultEnabled?: boolean } | null)?.isAdultEnabled ? "translate-x-4" : "translate-x-0"
+                }`}
+              />
             </div>
           </button>
 
