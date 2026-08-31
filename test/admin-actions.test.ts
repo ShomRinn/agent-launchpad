@@ -148,4 +148,32 @@ describe('useAdminActions', () => {
       await first;
     });
   });
+
+  it('refreshes the lists after a successful action', async () => {
+    vi.spyOn(apiClient, 'post').mockResolvedValue({ success: true, data: {} } as never);
+    const onChanged = vi.fn();
+    const { result } = renderHook(() => useAdminActions(onChanged));
+
+    await act(async () => {
+      await result.current.resolveReport('rep_1', 'DISMISSED');
+    });
+
+    // This used to be a globalMutate matching any cache key containing
+    // "/admin/", which stopped matching the moment the lists became infinite
+    // hooks: the stat row updated and the list went on rendering a report the
+    // server had already closed.
+    expect(onChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not refresh when the action was refused', async () => {
+    vi.spyOn(apiClient, 'post').mockRejectedValue(new Error('Report is already resolved'));
+    const onChanged = vi.fn();
+    const { result } = renderHook(() => useAdminActions(onChanged));
+
+    await act(async () => {
+      await result.current.resolveReport('rep_1', 'DISMISSED');
+    });
+
+    expect(onChanged).not.toHaveBeenCalled();
+  });
 });

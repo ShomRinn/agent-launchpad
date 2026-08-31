@@ -49,13 +49,18 @@ function emptyList(key: string, items: unknown[] = []): ListHook {
 }
 
 const hooks: {
-  stats: { stats: Record<string, unknown> | null; error: Err };
+  stats: { stats: Record<string, unknown> | null; error: Err; refresh: () => void };
   reports: ListHook;
   queue: ListHook;
   users: ListHook;
   actions: Record<string, unknown>;
+  onChanged?: () => void;
 } = {
-  stats: { stats: { totalReports: 0, pendingReviews: 0, bots: { online: 0 } }, error: undefined },
+  stats: {
+    stats: { totalReports: 0, pendingReviews: 0, bots: { online: 0 } },
+    error: undefined,
+    refresh: vi.fn(),
+  },
   reports: emptyList('reports'),
   queue: emptyList('characters'),
   users: emptyList('users'),
@@ -78,7 +83,10 @@ vi.mock('@/hooks/use-admin', () => ({
     userQueries.push({ search, filter });
     return hooks.users;
   },
-  useAdminActions: () => hooks.actions,
+  useAdminActions: (onChanged?: () => void) => {
+    hooks.onChanged = onChanged;
+    return hooks.actions;
+  },
   useCharacterReview: (id: string | null) => {
     reviewCalls.push(id);
     return review;
@@ -136,7 +144,11 @@ function queued(over: Record<string, unknown> = {}) {
 beforeEach(() => {
   vi.clearAllMocks();
   auth.user = { isAdmin: true };
-  hooks.stats = { stats: { totalReports: 0, pendingReviews: 0, bots: { online: 0 } }, error: undefined };
+  hooks.stats = {
+    stats: { totalReports: 0, pendingReviews: 0, bots: { online: 0 } },
+    error: undefined,
+    refresh: vi.fn(),
+  };
   hooks.reports = emptyList('reports');
   hooks.queue = emptyList('characters');
   hooks.users = emptyList('users');
@@ -192,7 +204,7 @@ describe('a failed load is not an empty queue', () => {
   });
 
   it('marks the stat row as failed rather than showing a reassuring dash', async () => {
-    hooks.stats = { stats: null, error: new Error("boom") };
+    hooks.stats = { stats: null, error: new Error('boom'), refresh: vi.fn() };
 
     await renderConsole();
 
@@ -522,5 +534,25 @@ describe('taking a live character down without closing the report', () => {
     await renderConsole();
 
     expect(screen.queryByRole('button', { name: /pause now/i })).toBeNull();
+  });
+});
+
+describe('the console refreshes itself after an action', () => {
+  it('wires a refresh that reloads every list', async () => {
+    const reports = { ...emptyList('reports', [pendingReport()]) };
+    const queue = emptyList('characters');
+    const users = emptyList('users');
+    hooks.reports = reports;
+    hooks.queue = queue;
+    hooks.users = users;
+
+    await renderConsole();
+    hooks.onChanged?.();
+
+    // A resolution can suspend a character and ban its creator, so every list
+    // is potentially stale — not only the one the button lives in.
+    expect(reports.refresh).toHaveBeenCalled();
+    expect(queue.refresh).toHaveBeenCalled();
+    expect(users.refresh).toHaveBeenCalled();
   });
 });

@@ -221,14 +221,21 @@ export default function AdminPage() {
   const [expanded, setExpanded] = useState<string | null>(null)
   const [feedback, setFeedback] = useState<string | null>(null)
 
-  const { stats, error: statsError } = useAdminStats()
+  const { stats, error: statsError, refresh: refreshStats } = useAdminStats()
   const reportsList = useAdminReports(reportView)
   const { reports, isLoading: reportsLoading, error: reportsError, refresh: refreshReports } = reportsList
   const queueList = useModerationQueue()
   const { characters, isLoading: queueLoading, error: queueError, refresh: refreshQueue } = queueList
   const usersList = useAdminUsers(search, userFilter === "banned" ? "banned" : undefined)
   const { users, isLoading: usersLoading, error: usersError, refresh: refreshUsers } = usersList
-  const actions = useAdminActions()
+  // Every action can change every list: a resolution suspends a character and
+  // may ban its creator. Refresh all four rather than guessing which moved.
+  const actions = useAdminActions(() => {
+    void refreshReports()
+    void refreshQueue()
+    void refreshUsers()
+    void refreshStats()
+  })
 
   // Server-side `requireAdmin` is the real gate; this only avoids showing a
   // screen that would 403 on every request.

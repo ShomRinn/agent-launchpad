@@ -1,7 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useRef, useState } from "react"
-import useSWR, { mutate as globalMutate } from "swr"
+import useSWR from "swr"
 import useSWRInfinite from "swr/infinite"
 import { apiClient } from "@/lib/telegram/api"
 
@@ -239,22 +239,27 @@ export function useAdminUsers(search: string, filter?: "banned") {
 /**
  * Every mutating admin action, with the error message surfaced rather than
  * swallowed — an operator needs to know *why* a ban was refused.
+ *
+ * `onChanged` runs after every successful action and is how the lists refresh.
+ * This used to be a globalMutate over any cache key containing "/admin/...",
+ * which silently stopped working the moment the lists moved to useSWRInfinite:
+ * infinite hooks key their data differently, so the filter matched nothing,
+ * the stat row kept updating and the list went on rendering a report the
+ * server had already closed. Pressing the button twice was the only way to
+ * find that. An explicit callback cannot drift the same way.
  */
-export function useAdminActions() {
+export function useAdminActions(onChanged?: () => void) {
   // A set, not one id. With a single slot, starting a second action re-enabled
   // the first one's buttons mid-flight and whichever finished first cleared
   // the other's spinner — so an operator could fire the same ban twice while
   // it looked idle.
   const [pending, setPending] = useState<ReadonlySet<string>>(() => new Set())
   const inFlight = useRef<Set<string>>(new Set())
+  const onChangedRef = useRef(onChanged)
+  onChangedRef.current = onChanged
 
   const run = useCallback(
-    async (
-      id: string,
-      path: string,
-      body?: unknown,
-      revalidate: string[] = []
-    ): Promise<{ ok: boolean; message?: string }> => {
+    async (id: string, path: string, body?: unknown): Promise<{ ok: boolean; message?: string }> => {
       // Refuse a second click on the same target rather than sending it. The
       // reports path is protected server-side by the 409 on an already
       // resolved report; approve, reject and ban are not, so a double click
@@ -266,13 +271,7 @@ export function useAdminActions() {
       setPending(new Set(inFlight.current))
       try {
         await apiClient.post(path, body)
-        await Promise.all(
-          revalidate.map((prefix) =>
-            globalMutate((key) => typeof key === "string" && key.includes(prefix), undefined, {
-              revalidate: true,
-            })
-          )
-        )
+        onChangedRef.current?.()
         return { ok: true }
       } catch (err) {
         return { ok: false, message: err instanceof Error ? err.message : "Action failed" }
@@ -288,24 +287,16 @@ export function useAdminActions() {
 
   return {
     isPending,
-    // A resolution now also suspends a character or bans a creator, so the
-    // queue and the user list can both be stale afterwards — not just reports.
+    // Every action can change more than its own list — a resolution suspends a
+    // character or bans a creator — so onChanged refreshes all of them.
     resolveReport: (id: string, action: ReportResolution, note?: string) =>
-      run(id, `/admin/reports/${id}/resolve`, { action, note }, [
-        "/admin/reports",
-        "/admin/characters",
-        "/admin/users",
-        "/admin/stats",
-      ]),
-    approveCharacter: (id: string) =>
-      run(id, `/admin/characters/${id}/approve`, undefined, ["/admin/characters", "/admin/stats"]),
+      run(id, `/admin/reports/${id}/resolve`, { action, note }),
+    approveCharacter: (id: string) => run(id, `/admin/characters/${id}/approve`),
     rejectCharacter: (id: string, reason: string) =>
-      run(id, `/admin/characters/${id}/reject`, { reason }, ["/admin/characters", "/admin/stats"]),
+      run(id, `/admin/characters/${id}/reject`, { reason }),
     suspendCharacter: (id: string, reason: string) =>
-      run(id, `/admin/characters/${id}/suspend`, { reason }, ["/admin/characters", "/admin/stats"]),
-    banUser: (id: string, reason: string) =>
-      run(id, `/admin/users/${id}/ban`, { reason }, ["/admin/users", "/admin/stats"]),
-    unbanUser: (id: string) =>
-      run(id, `/admin/users/${id}/unban`, undefined, ["/admin/users", "/admin/stats"]),
+      run(id, `/admin/characters/${id}/suspend`, { reason }),
+    banUser: (id: string, reason: string) => run(id, `/admin/users/${id}/ban`, { reason }),
+    unbanUser: (id: string) => run(id, `/admin/users/${id}/unban`),
   }
 }
