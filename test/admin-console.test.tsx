@@ -32,6 +32,7 @@ const review = {
   isLoading: false,
 };
 const reviewCalls: (string | null)[] = [];
+const userQueries: { search: string; filter?: string }[] = [];
 
 const hooks: {
   stats: { stats: Record<string, unknown> | null; error: Err };
@@ -59,7 +60,10 @@ vi.mock('@/hooks/use-admin', () => ({
   useAdminStats: () => hooks.stats,
   useAdminReports: () => hooks.reports,
   useModerationQueue: () => hooks.queue,
-  useAdminUsers: () => hooks.users,
+  useAdminUsers: (search: string, filter?: string) => {
+    userQueries.push({ search, filter });
+    return hooks.users;
+  },
   useAdminActions: () => hooks.actions,
   useCharacterReview: (id: string | null) => {
     reviewCalls.push(id);
@@ -127,6 +131,7 @@ beforeEach(() => {
   review.error = undefined;
   review.isLoading = false;
   reviewCalls.length = 0;
+  userQueries.length = 0;
 });
 
 describe('a failed load is not an empty queue', () => {
@@ -407,5 +412,31 @@ describe('rejecting from the queue', () => {
     fireEvent.click(screen.getByRole('button', { name: /approve/i }));
 
     expect(hooks.actions.approveCharacter).toHaveBeenCalledWith('char_1');
+  });
+});
+
+describe('finding accounts in the users tab', () => {
+  it('asks for banned accounts only when the filter is on', async () => {
+    await renderConsole();
+    openTab('Users');
+
+    expect(userQueries.every((q) => q.filter === undefined)).toBe(true);
+
+    fireEvent.click(screen.getByRole('button', { name: 'banned' }));
+
+    // The backend has supported filter=banned from the start and nothing ever
+    // sent it, so an operator could not enumerate who was banned.
+    expect(userQueries.at(-1)?.filter).toBe('banned');
+  });
+
+  it('passes the typed search through', async () => {
+    await renderConsole();
+    openTab('Users');
+
+    fireEvent.change(screen.getByPlaceholderText(/Search by username or Telegram id/), {
+      target: { value: '771002003' },
+    });
+
+    expect(userQueries.at(-1)?.search).toBe('771002003');
   });
 });

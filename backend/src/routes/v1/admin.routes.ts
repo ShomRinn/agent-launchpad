@@ -90,10 +90,28 @@ router.get('/users', async (req: Request, res: Response) => {
 
     const where: Record<string, unknown> = {};
     if (search) {
-      where.OR = [
+      const or: Record<string, unknown>[] = [
         { username: { contains: search, mode: 'insensitive' } },
         { firstName: { contains: search, mode: 'insensitive' } },
       ];
+
+      // The console's search box offers "username or Telegram id" and could
+      // only ever match the first two: telegramId is a BigInt, so `contains`
+      // cannot express it, and an operator searching the id printed on every
+      // row got nothing back and concluded the account did not exist.
+      //
+      // The bound has to be numeric rather than a digit-count regex — int8's
+      // maximum is 19 digits, so a 19-digit string can still overflow and turn
+      // the lookup into the 500 this guard exists to avoid.
+      // BigInt(...) rather than a literal: the frontend tsconfig also sees this
+      // file and targets below ES2020, where a BigInt literal will not compile.
+      const INT8_MAX = BigInt('9223372036854775807');
+      const digits = /^\d+$/.test(search.trim()) ? search.trim() : null;
+      if (digits && BigInt(digits) <= INT8_MAX) {
+        or.push({ telegramId: BigInt(digits) });
+      }
+
+      where.OR = or;
     }
     if (filter === 'banned') where.isBanned = true;
     if (filter === 'creators') where.isCreator = true;

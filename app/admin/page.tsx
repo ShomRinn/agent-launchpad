@@ -185,6 +185,7 @@ export default function AdminPage() {
   const { user } = useAuth()
   const [tab, setTab] = useState<Tab>("reports")
   const [search, setSearch] = useState("")
+  const [userFilter, setUserFilter] = useState<"all" | "banned">("all")
   const [reportView, setReportView] = useState<"pending" | "resolved">("pending")
   const [note, setNote] = useState<Record<string, string>>({})
   const [expanded, setExpanded] = useState<string | null>(null)
@@ -196,7 +197,7 @@ export default function AdminPage() {
   const { characters, isLoading: queueLoading, error: queueError, refresh: refreshQueue } =
     useModerationQueue()
   const { users, isLoading: usersLoading, error: usersError, refresh: refreshUsers } =
-    useAdminUsers(search)
+    useAdminUsers(search, userFilter === "banned" ? "banned" : undefined)
   const actions = useAdminActions()
 
   // Server-side `requireAdmin` is the real gate; this only avoids showing a
@@ -450,6 +451,22 @@ export default function AdminPage() {
                 placeholder="Search by username or Telegram id"
                 className="w-full bg-muted rounded-lg pl-8 pr-3 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-primary"
               />
+            </div>
+
+            {/* Recovering from a mistaken ban means finding the account again,
+                and a ban issued months ago falls off a list sorted by newest. */}
+            <div className="flex gap-2">
+              {(["all", "banned"] as const).map((f) => (
+                <button
+                  key={f}
+                  onClick={() => setUserFilter(f)}
+                  className={`text-xs px-2.5 py-1 rounded-md capitalize ${
+                    userFilter === f ? "bg-muted text-foreground" : "text-muted-foreground"
+                  }`}
+                >
+                  {f}
+                </button>
+              ))}
             </div>
 
             {usersLoading ? (

@@ -150,10 +150,16 @@ export function useCharacterReview(id: string | null) {
   return { character: data?.character ?? null, error, isLoading }
 }
 
-export function useAdminUsers(search: string) {
+/**
+ * @param filter `banned` lists only banned accounts. The backend has supported
+ * it from the start and nothing ever sent it, so an operator could not
+ * enumerate who was banned — which is half of recovering from a mistaken ban.
+ */
+export function useAdminUsers(search: string, filter?: "banned") {
   const query = search.trim() ? `&search=${encodeURIComponent(search.trim())}` : ""
+  const filterQuery = filter ? `&filter=${filter}` : ""
   const { data, error, isLoading, mutate } = useSWR<{ users: AdminUser[] }>(
-    `/admin/users?limit=25${query}`,
+    `/admin/users?limit=25${query}${filterQuery}`,
     fetcher,
     { revalidateOnFocus: false, keepPreviousData: true }
   )
