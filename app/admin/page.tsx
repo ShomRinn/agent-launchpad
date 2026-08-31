@@ -172,6 +172,36 @@ function ReviewPanel({ id }: { id: string }) {
   )
 }
 
+/**
+ * The lists were capped at one page and said nothing about the rest, so a
+ * queue of sixty looked like a queue of twenty-five. The count is on the
+ * control itself rather than a separate line.
+ */
+function LoadMore({
+  shown,
+  total,
+  hasMore,
+  isLoadingMore,
+  onLoad,
+}: {
+  shown: number
+  total: number
+  hasMore: boolean
+  isLoadingMore: boolean
+  onLoad: () => void
+}) {
+  if (!hasMore) return null
+  return (
+    <button
+      onClick={onLoad}
+      disabled={isLoadingMore}
+      className="w-full text-[11px] py-2 rounded-lg bg-muted text-muted-foreground hover:bg-muted/70 disabled:opacity-50"
+    >
+      {isLoadingMore ? "Loading…" : `Load more — showing ${shown} of ${total}`}
+    </button>
+  )
+}
+
 function Banner({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex items-start gap-2 rounded-xl border border-border bg-muted/40 px-3 py-2.5 text-xs text-muted-foreground">
@@ -192,12 +222,12 @@ export default function AdminPage() {
   const [feedback, setFeedback] = useState<string | null>(null)
 
   const { stats, error: statsError } = useAdminStats()
-  const { reports, isLoading: reportsLoading, error: reportsError, refresh: refreshReports } =
-    useAdminReports(reportView)
-  const { characters, isLoading: queueLoading, error: queueError, refresh: refreshQueue } =
-    useModerationQueue()
-  const { users, isLoading: usersLoading, error: usersError, refresh: refreshUsers } =
-    useAdminUsers(search, userFilter === "banned" ? "banned" : undefined)
+  const reportsList = useAdminReports(reportView)
+  const { reports, isLoading: reportsLoading, error: reportsError, refresh: refreshReports } = reportsList
+  const queueList = useModerationQueue()
+  const { characters, isLoading: queueLoading, error: queueError, refresh: refreshQueue } = queueList
+  const usersList = useAdminUsers(search, userFilter === "banned" ? "banned" : undefined)
+  const { users, isLoading: usersLoading, error: usersError, refresh: refreshUsers } = usersList
   const actions = useAdminActions()
 
   // Server-side `requireAdmin` is the real gate; this only avoids showing a
@@ -353,6 +383,14 @@ export default function AdminPage() {
               </div>
               ))
             )}
+
+            <LoadMore
+              shown={reports.length}
+              total={reportsList.total}
+              hasMore={reportsList.hasMore}
+              isLoadingMore={reportsList.isLoadingMore}
+              onLoad={reportsList.loadMore}
+            />
           </>
         )}
 
@@ -438,6 +476,14 @@ export default function AdminPage() {
               </div>
               ))
             )}
+
+            <LoadMore
+              shown={characters.length}
+              total={queueList.total}
+              hasMore={queueList.hasMore}
+              isLoadingMore={queueList.isLoadingMore}
+              onLoad={queueList.loadMore}
+            />
           </>
         )}
 
@@ -520,6 +566,14 @@ export default function AdminPage() {
               </div>
               ))
             )}
+
+            <LoadMore
+              shown={users.length}
+              total={usersList.total}
+              hasMore={usersList.hasMore}
+              isLoadingMore={usersList.isLoadingMore}
+              onLoad={usersList.loadMore}
+            />
           </>
         )}
       </div>

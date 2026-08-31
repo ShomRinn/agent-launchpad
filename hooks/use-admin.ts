@@ -1,7 +1,8 @@
 "use client"
 
-import { useCallback, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import useSWR, { mutate as globalMutate } from "swr"
+import useSWRInfinite from "swr/infinite"
 import { apiClient } from "@/lib/telegram/api"
 
 /**
@@ -93,23 +94,91 @@ export function useAdminStats() {
   return { stats: data ?? null, error, isLoading, refresh: mutate }
 }
 
+interface Pagination {
+  page: number
+  limit: number
+  total: number
+  hasMore: boolean
+}
+
+/**
+ * A paged admin list.
+ *
+ * All three lists pinned page one and threw away the pagination the backend
+ * returned, so anything past the first page was invisible with no sign that it
+ * existed. Same useSWRInfinite shape as the catalog, including the reset when
+ * the inputs change — without it, switching tabs or typing a search leaves the
+ * previously accumulated pages on screen.
+ */
+function usePagedAdminList<T>(
+  buildPath: (page: number) => string | null,
+  pick: (payload: Record<string, unknown>) => T[],
+  resetKey: string,
+  pageSize: number
+) {
+  const getKey = (index: number, previous: { pagination?: Pagination } | null) => {
+    if (previous && previous.pagination && !previous.pagination.hasMore) return null
+    return buildPath(index + 1)
+  }
+
+  const { data: pages, error, isLoading, isValidating, size, setSize, mutate } = useSWRInfinite<
+    Record<string, unknown> & { pagination?: Pagination }
+  >(getKey, fetcher, { revalidateFirstPage: false, revalidateOnFocus: false })
+
+  const previousResetKey = useRef(resetKey)
+  useEffect(() => {
+    if (previousResetKey.current !== resetKey) {
+      previousResetKey.current = resetKey
+      void setSize(1)
+    }
+  }, [resetKey, setSize])
+
+  const items = pages ? pages.flatMap((p) => pick(p)) : []
+  const last = pages?.[pages.length - 1]?.pagination
+  const hasMore = last?.hasMore ?? false
+  const total = pages?.[0]?.pagination?.total ?? items.length
+
+  const loadingMore = useRef(false)
+  const loadMore = useCallback(() => {
+    if (isValidating || loadingMore.current) return
+    loadingMore.current = true
+    void setSize((n) => n + 1)
+    setTimeout(() => {
+      loadingMore.current = false
+    }, 100)
+  }, [isValidating, setSize])
+
+  return {
+    items,
+    error,
+    isLoading,
+    hasMore,
+    total,
+    loadMore,
+    isLoadingMore: isValidating && size > 1,
+    refresh: mutate,
+    pageSize,
+  }
+}
+
 export function useAdminReports(status: "pending" | "resolved") {
-  const key = `/admin/reports?status=${status}&limit=50`
-  const { data, error, isLoading, mutate } = useSWR<{ reports: AdminReport[] }>(
-    key,
-    fetcher,
-    { revalidateOnFocus: true }
+  const list = usePagedAdminList<AdminReport>(
+    (page) => `/admin/reports?status=${status}&limit=25&page=${page}`,
+    (payload) => (payload.reports as AdminReport[]) ?? [],
+    status,
+    25
   )
-  return { reports: data?.reports ?? [], error, isLoading, refresh: mutate }
+  return { ...list, reports: list.items }
 }
 
 export function useModerationQueue() {
-  const { data, error, isLoading, mutate } = useSWR<{ characters: QueuedCharacter[] }>(
-    "/admin/characters/queue?limit=50",
-    fetcher,
-    { revalidateOnFocus: true }
+  const list = usePagedAdminList<QueuedCharacter>(
+    (page) => `/admin/characters/queue?limit=25&page=${page}`,
+    (payload) => (payload.characters as QueuedCharacter[]) ?? [],
+    "queue",
+    25
   )
-  return { characters: data?.characters ?? [], error, isLoading, refresh: mutate }
+  return { ...list, characters: list.items }
 }
 
 export interface CharacterUnderReview {
@@ -158,12 +227,13 @@ export function useCharacterReview(id: string | null) {
 export function useAdminUsers(search: string, filter?: "banned") {
   const query = search.trim() ? `&search=${encodeURIComponent(search.trim())}` : ""
   const filterQuery = filter ? `&filter=${filter}` : ""
-  const { data, error, isLoading, mutate } = useSWR<{ users: AdminUser[] }>(
-    `/admin/users?limit=25${query}${filterQuery}`,
-    fetcher,
-    { revalidateOnFocus: false, keepPreviousData: true }
+  const list = usePagedAdminList<AdminUser>(
+    (page) => `/admin/users?limit=25&page=${page}${query}${filterQuery}`,
+    (payload) => (payload.users as AdminUser[]) ?? [],
+    `${search.trim()}|${filter ?? ""}`,
+    25
   )
-  return { users: data?.users ?? [], error, isLoading, refresh: mutate }
+  return { ...list, users: list.items }
 }
 
 /**

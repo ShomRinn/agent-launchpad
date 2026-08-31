@@ -34,6 +34,20 @@ const review = {
 const reviewCalls: (string | null)[] = [];
 const userQueries: { search: string; filter?: string }[] = [];
 
+/** A list hook's return value, including the paging fields the page reads. */
+function emptyList(key: string, items: unknown[] = []): ListHook {
+  return {
+    [key]: items,
+    isLoading: false,
+    error: undefined,
+    refresh: vi.fn(),
+    hasMore: false,
+    total: items.length,
+    loadMore: vi.fn(),
+    isLoadingMore: false,
+  };
+}
+
 const hooks: {
   stats: { stats: Record<string, unknown> | null; error: Err };
   reports: ListHook;
@@ -42,9 +56,9 @@ const hooks: {
   actions: Record<string, unknown>;
 } = {
   stats: { stats: { totalReports: 0, pendingReviews: 0, bots: { online: 0 } }, error: undefined },
-  reports: { reports: [], isLoading: false, error: undefined, refresh: vi.fn() },
-  queue: { characters: [], isLoading: false, error: undefined, refresh: vi.fn() },
-  users: { users: [], isLoading: false, error: undefined, refresh: vi.fn() },
+  reports: emptyList('reports'),
+  queue: emptyList('characters'),
+  users: emptyList('users'),
   actions: {
     isPending: (_id: string) => false,
     resolveReport: vi.fn(async () => ({ ok: true })),
@@ -123,9 +137,9 @@ beforeEach(() => {
   vi.clearAllMocks();
   auth.user = { isAdmin: true };
   hooks.stats = { stats: { totalReports: 0, pendingReviews: 0, bots: { online: 0 } }, error: undefined };
-  hooks.reports = { reports: [], isLoading: false, error: undefined, refresh: vi.fn() };
-  hooks.queue = { characters: [], isLoading: false, error: undefined, refresh: vi.fn() };
-  hooks.users = { users: [], isLoading: false, error: undefined, refresh: vi.fn() };
+  hooks.reports = emptyList('reports');
+  hooks.queue = emptyList('characters');
+  hooks.users = emptyList('users');
   hooks.actions.isPending = () => false;
   review.character = null;
   review.error = undefined;
@@ -136,12 +150,7 @@ beforeEach(() => {
 
 describe('a failed load is not an empty queue', () => {
   it('does not claim reports are clean when the request failed', async () => {
-    hooks.reports = {
-      reports: [],
-      isLoading: false,
-      error: new Error('Failed to fetch'),
-      refresh: vi.fn(),
-    };
+    hooks.reports = { ...emptyList('reports', []), error: new Error('Failed to fetch'), refresh: vi.fn() };
 
     await renderConsole();
 
@@ -160,12 +169,7 @@ describe('a failed load is not an empty queue', () => {
   });
 
   it('does not reassure the operator about an empty queue that failed to load', async () => {
-    hooks.queue = {
-      characters: [],
-      isLoading: false,
-      error: new Error('Failed to fetch'),
-      refresh: vi.fn(),
-    };
+    hooks.queue = { ...emptyList('characters', []), error: new Error('Failed to fetch') };
 
     await renderConsole();
     openTab('Queue');
@@ -178,7 +182,7 @@ describe('a failed load is not an empty queue', () => {
   });
 
   it('does not report "no users match" when the user search failed', async () => {
-    hooks.users = { users: [], isLoading: false, error: new Error('boom'), refresh: vi.fn() };
+    hooks.users = { ...emptyList('users', []), error: new Error('boom') };
 
     await renderConsole();
     openTab('Users');
@@ -237,7 +241,7 @@ describe('the report card names what it acts on', () => {
 
 describe('a queue card says why the character is there', () => {
   const show = (c: Record<string, unknown>) => {
-    hooks.queue = { characters: [c], isLoading: false, error: undefined, refresh: vi.fn() };
+    hooks.queue = { ...emptyList('characters', [c]), error: undefined };
   };
 
   it('marks an operator suspension so nobody approves it as a fresh submission', async () => {
@@ -305,7 +309,7 @@ describe('the review panel', () => {
   };
 
   const showQueue = () => {
-    hooks.queue = { characters: [queued()], isLoading: false, error: undefined, refresh: vi.fn() };
+    hooks.queue = { ...emptyList('characters', [queued()]), error: undefined };
   };
 
   it('fetches nothing until a card is opened', async () => {
@@ -369,7 +373,7 @@ describe('the review panel', () => {
 
 describe('rejecting from the queue', () => {
   const showQueue = () => {
-    hooks.queue = { characters: [queued()], isLoading: false, error: undefined, refresh: vi.fn() };
+    hooks.queue = { ...emptyList('characters', [queued()]), error: undefined };
   };
 
   it('sends the reason the operator typed', async () => {
@@ -438,5 +442,44 @@ describe('finding accounts in the users tab', () => {
     });
 
     expect(userQueries.at(-1)?.search).toBe('771002003');
+  });
+});
+
+describe('reaching past the first page', () => {
+  it('offers a load-more control that says how much is hidden', async () => {
+    const loadMore = vi.fn();
+    hooks.reports = {
+      ...emptyList('reports', [pendingReport()]),
+      hasMore: true,
+      total: 137,
+      loadMore,
+    };
+
+    await renderConsole();
+
+    // The list was capped at one page and said nothing about the rest, so a
+    // queue of 137 looked like a queue of 25.
+    const control = screen.getByRole('button', { name: /Load more — showing 1 of 137/ });
+    fireEvent.click(control);
+    expect(loadMore).toHaveBeenCalled();
+  });
+
+  it('hides the control when there is nothing more', async () => {
+    hooks.reports = { ...emptyList('reports', [pendingReport()]), hasMore: false, total: 1 };
+
+    await renderConsole();
+
+    expect(screen.queryByRole('button', { name: /Load more/ })).toBeNull();
+  });
+
+  it('offers it on the queue too', async () => {
+    const loadMore = vi.fn();
+    hooks.queue = { ...emptyList('characters', [queued()]), hasMore: true, total: 60, loadMore };
+
+    await renderConsole();
+    openTab('Queue');
+
+    fireEvent.click(screen.getByRole('button', { name: /Load more — showing 1 of 60/ }));
+    expect(loadMore).toHaveBeenCalled();
   });
 });
