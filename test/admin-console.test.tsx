@@ -556,3 +556,48 @@ describe('the console refreshes itself after an action', () => {
     expect(users.refresh).toHaveBeenCalled();
   });
 });
+
+describe('looking at what was reported', () => {
+  it('opens the reported character, not just its name', async () => {
+    hooks.reports = { ...emptyList('reports', [pendingReport()]), error: undefined };
+    review.character = {
+      id: 'char_1',
+      name: 'Aria',
+      tagline: 't',
+      description: null,
+      systemPrompt: 'The prompt that was reported.',
+      welcomeMessage: 'hi',
+      avatarUrl: 'https://example.test/reported.png',
+      personalityTags: [],
+      topicsToAvoid: [],
+      genres: [],
+      languages: ['en'],
+      isAdult: true,
+      accessLevel: 'FREE',
+      visibility: 'PUBLIC',
+      status: 'PUBLISHED',
+      reviewReason: null,
+      createdAt: '2026-09-01T00:00:00.000Z',
+      publishedAt: null,
+      creator: { id: 'user_1', username: 'spammer', firstName: 'Sam' },
+      pendingReports: 1,
+    };
+
+    await renderConsole();
+    fireEvent.click(screen.getByRole('button', { name: /look at it/i }));
+
+    // Reports are the only control, so a report card that cannot show the
+    // image leaves the operator suspending blind.
+    expect(reviewCalls).toContain('char_1');
+    expect(screen.getByText('The prompt that was reported.')).toBeTruthy();
+    expect(document.querySelector('img[src="https://example.test/reported.png"]')).not.toBeNull();
+  });
+
+  it('fetches nothing until the operator opens it', async () => {
+    hooks.reports = { ...emptyList('reports', [pendingReport()]), error: undefined };
+
+    await renderConsole();
+
+    expect(reviewCalls.every((id) => id === null)).toBe(true);
+  });
+});

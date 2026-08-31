@@ -346,6 +346,30 @@ export default function AdminPage() {
                   </p>
                 )}
 
+                {/* Reports are the control here — there is no proactive
+                    screening of what a creator uploads — so an operator has to
+                    be able to see the thing being reported. The card named the
+                    character and the reason and showed neither the avatar nor
+                    the prompt. */}
+                <button
+                  onClick={() =>
+                    setExpanded((e) => (e === r.character.id ? null : r.character.id))
+                  }
+                  className="w-full text-[11px] py-1 rounded-lg bg-muted/60 text-muted-foreground hover:bg-muted flex items-center justify-center gap-1"
+                >
+                  {expanded === r.character.id ? (
+                    <>
+                      <ChevronUp className="w-3 h-3" /> Hide
+                    </>
+                  ) : (
+                    <>
+                      <ChevronDown className="w-3 h-3" /> Look at it
+                    </>
+                  )}
+                </button>
+
+                {expanded === r.character.id && <ReviewPanel id={r.character.id} />}
+
                 {r.status === "RESOLVED" ? (
                   <p className="text-[11px] text-muted-foreground">
                     {r.resolution}
