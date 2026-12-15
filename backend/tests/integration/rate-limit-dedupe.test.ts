@@ -2,6 +2,7 @@ import request from 'supertest';
 import { describe, expect, it, vi } from 'vitest';
 import { createApp } from '../../src/app.js';
 import { messageHandler } from '../../src/services/message-handler.service.js';
+import { ttsService } from '../../src/services/tts.service.js';
 import { characterWebhookSecret } from '../../src/utils/webhook-secret.js';
 import { authHeader, makeCharacter, makeUser } from './helpers.js';
 
@@ -115,6 +116,8 @@ describe('unauthenticated voice routes', () => {
   it('will not synthesise a draft character', async () => {
     const creator = await makeUser();
     const draft = await makeCharacter(creator, { status: 'DRAFT' });
+    // CI has no TTS key; without this the route answers 503 before it looks at the character.
+    vi.spyOn(ttsService, 'isAvailable').mockReturnValue(true);
 
     const res = await request(app).get(`${API}/characters/${draft.id}/welcome-voice`);
 

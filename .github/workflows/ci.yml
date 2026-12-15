@@ -16,7 +16,7 @@ concurrency:
 env:
   # Deterministic values for anything that reads config at import time.
   # config/env.ts calls process.exit(1) on a failed parse.
-  NODE_VERSION: '20'
+  NODE_VERSION: '22'
   PNPM_VERSION: '10.12.1'
 
 jobs:
