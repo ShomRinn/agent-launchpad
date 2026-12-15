@@ -42,6 +42,8 @@ describe('generated photos are not stored', () => {
 
   it('never uploads the result to our own storage', async () => {
     const upload = vi.spyOn(storage, 'uploadFile');
+    // CI has no Replicate token; the HTTP layer is faked, so only the guard needs it.
+    vi.spyOn(imageGenService, 'isAvailable').mockReturnValue(true);
     stubReplicate();
 
     const result = await imageGenService.generate({
