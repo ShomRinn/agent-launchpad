@@ -149,9 +149,9 @@ function ReviewPanel({ id }: { id: string }) {
           />
         )}
         <div className="min-w-0 space-y-0.5">
-          {character.isAdult && (
+          {character.isAgeRestricted && (
             <span className="inline-block text-[10px] px-1.5 py-0.5 rounded bg-destructive text-destructive-foreground">
-              18+ adult persona
+              18+ persona
             </span>
           )}
           <p className="text-[11px] text-muted-foreground">
@@ -471,7 +471,7 @@ export default function AdminPage() {
                   <div className="min-w-0">
                     <p className="text-sm font-medium truncate">
                       {c.name}
-                      {c.isAdult && <span className="ml-1.5 text-[10px] text-destructive">18+</span>}
+                      {c.isAgeRestricted && <span className="ml-1.5 text-[10px] text-destructive">18+</span>}
                     </p>
                     <p className="text-[11px] text-muted-foreground truncate">{c.tagline}</p>
                     <p className="text-[11px] text-muted-foreground mt-0.5">

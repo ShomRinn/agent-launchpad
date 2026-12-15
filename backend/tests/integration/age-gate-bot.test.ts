@@ -14,8 +14,8 @@ type Handler = {
  *
  * A deep link goes straight to a conversation, so the interstitial in the app
  * cannot be what enforces anything. There was no read of ageDeclaredAt or
- * isAdultEnabled anywhere in the message handler — its only isAdult reads were
- * the spoiler flag and the NSFW model routing, both of which assume the
+ * restrictedContentEnabled anywhere in the message handler — its only isAgeRestricted reads were
+ * the spoiler flag and the 18+ model routing, both of which assume the
  * conversation is already happening.
  *
  * These drive handleUpdate directly rather than the webhook route: that route
@@ -60,14 +60,14 @@ function silenceOutbound() {
   vi.spyOn(messageHandler as unknown as Handler, 'getBotToken').mockResolvedValue(null);
 }
 
-async function adultCharacter() {
+async function restrictedCharacter() {
   const creator = await makeUser({ isCreator: true });
-  return makeCharacter(creator, { isAdult: true, genres: ['ROMANCE'] });
+  return makeCharacter(creator, { isAgeRestricted: true, genres: ['ROMANCE'] });
 }
 
 describe('the bot refuses an 18+ conversation until the age question is answered', () => {
   it('never reaches the message handler', async () => {
-    const character = await adultCharacter();
+    const character = await restrictedCharacter();
     const telegramId = chatId();
     await makeUser({ telegramId });
 
@@ -82,7 +82,7 @@ describe('the bot refuses an 18+ conversation until the age question is answered
   });
 
   it('never reaches a command', async () => {
-    const character = await adultCharacter();
+    const character = await restrictedCharacter();
     const telegramId = chatId();
     await makeUser({ telegramId });
 
@@ -97,7 +97,7 @@ describe('the bot refuses an 18+ conversation until the age question is answered
   });
 
   it('never reaches an inline button', async () => {
-    const character = await adultCharacter();
+    const character = await restrictedCharacter();
     const telegramId = chatId();
     await makeUser({ telegramId });
 
@@ -112,7 +112,7 @@ describe('the bot refuses an 18+ conversation until the age question is answered
   });
 
   it('gates a Telegram id it has never seen, without creating a row for them', async () => {
-    const character = await adultCharacter();
+    const character = await restrictedCharacter();
     const telegramId = chatId();
 
     silenceOutbound();
@@ -128,7 +128,7 @@ describe('the bot refuses an 18+ conversation until the age question is answered
   });
 
   it('lets the answer to its own question through', async () => {
-    const character = await adultCharacter();
+    const character = await restrictedCharacter();
     const telegramId = chatId();
 
     silenceOutbound();
@@ -144,9 +144,9 @@ describe('the bot refuses an 18+ conversation until the age question is answered
   });
 
   it('lets a declared user through', async () => {
-    const character = await adultCharacter();
+    const character = await restrictedCharacter();
     const telegramId = chatId();
-    await makeUser({ telegramId, isAdultEnabled: true, ageDeclaredAt: new Date() });
+    await makeUser({ telegramId, restrictedContentEnabled: true, ageDeclaredAt: new Date() });
 
     silenceOutbound();
     const body = vi
@@ -159,9 +159,9 @@ describe('the bot refuses an 18+ conversation until the age question is answered
   });
 
   it('keeps out a user who answered no', async () => {
-    const character = await adultCharacter();
+    const character = await restrictedCharacter();
     const telegramId = chatId();
-    await makeUser({ telegramId, isAdultEnabled: false, ageDeclaredAt: new Date() });
+    await makeUser({ telegramId, restrictedContentEnabled: false, ageDeclaredAt: new Date() });
 
     silenceOutbound();
     const body = vi
@@ -174,9 +174,9 @@ describe('the bot refuses an 18+ conversation until the age question is answered
   });
 
   it('keeps out a user carrying the old flag with no declaration behind it', async () => {
-    const character = await adultCharacter();
+    const character = await restrictedCharacter();
     const telegramId = chatId();
-    await makeUser({ telegramId, isAdultEnabled: true, ageDeclaredAt: null });
+    await makeUser({ telegramId, restrictedContentEnabled: true, ageDeclaredAt: null });
 
     silenceOutbound();
     const body = vi

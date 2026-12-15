@@ -378,10 +378,10 @@ function SettingsSection() {
    * The interstitial tells the user they can change this here, and someone who
    * answered "no" has no other way back — the question is only asked once.
    */
-  const handleAdultToggle = useCallback(() => {
-    const next = !(user as { isAdultEnabled?: boolean } | null)?.isAdultEnabled
+  const handleRestrictedToggle = useCallback(() => {
+    const next = !(user as { restrictedContentEnabled?: boolean } | null)?.restrictedContentEnabled
     apiClient
-      .post('/users/me/age-declaration', { isAdult: next })
+      .post('/users/me/age-declaration', { isAgeRestricted: next })
       .then(() => refreshUser())
       .catch(() => {})
   }, [user, refreshUser])
@@ -440,12 +440,12 @@ function SettingsSection() {
             </div>
           </button>
 
-          {/* The age answer. Deliberately not labelled "adult content": this
+          {/* The age answer. Deliberately not labelled "18+ content": this
               is a statement about the person, not a display preference — the
               preference framing is what the old self-serve toggle had, and it
               let someone switch the flag on having asserted nothing. */}
           <button
-            onClick={handleAdultToggle}
+            onClick={handleRestrictedToggle}
             className="w-full flex items-center justify-between p-3 hover:bg-muted/50 transition-colors"
           >
             <div className="flex items-center gap-3">
@@ -454,12 +454,12 @@ function SettingsSection() {
             </div>
             <div
               className={`w-10 h-6 rounded-full p-0.5 transition-colors ${
-                (user as { isAdultEnabled?: boolean } | null)?.isAdultEnabled ? "bg-primary" : "bg-muted"
+                (user as { restrictedContentEnabled?: boolean } | null)?.restrictedContentEnabled ? "bg-primary" : "bg-muted"
               }`}
             >
               <div
                 className={`w-5 h-5 rounded-full bg-white transition-transform ${
-                  (user as { isAdultEnabled?: boolean } | null)?.isAdultEnabled ? "translate-x-4" : "translate-x-0"
+                  (user as { restrictedContentEnabled?: boolean } | null)?.restrictedContentEnabled ? "translate-x-4" : "translate-x-0"
                 }`}
               />
             </div>

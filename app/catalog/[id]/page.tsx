@@ -435,7 +435,7 @@ export default function CharacterDetailPage({ params }: { params: Promise<{ id: 
         <div className="text-center">
           <div className="flex items-center justify-center gap-2 mb-1">
             <h1 className="text-xl font-bold">{character.name}</h1>
-            {character.isAdult && (
+            {character.isAgeRestricted && (
               <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-rose-900/80 text-rose-200">18+</span>
             )}
           </div>

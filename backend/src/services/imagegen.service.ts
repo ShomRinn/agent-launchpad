@@ -28,8 +28,8 @@ export interface ImageGenRequest {
   scenePrompt: string;
   /** Optional reference image URL — used to anchor the character's identity. */
   referenceImageUrl?: string | null;
-  /** When true, route to the NSFW-permissive model. */
-  isAdult?: boolean;
+  /** When true, route to the permissive model for 18+ characters. */
+  isAgeRestricted?: boolean;
   /** Creator-selected art style — appended to the prompt as keyword block. */
   artStyle?: string | null;
 }
@@ -165,7 +165,7 @@ class ImageGenService {
    * Resolve a model's latest version hash. Cached for 6h so we don't pay an
    * extra GET on every prediction. Community/non-official models only work
    * with the version-hash prediction endpoint, so this is required to support
-   * NSFW models like `asiryan/realistic-vision-v6.0-b1`.
+   * permissive models like `asiryan/realistic-vision-v6.0-b1`.
    */
   private async getLatestVersion(model: string): Promise<string> {
     const cached = this.versionCache.get(model);
@@ -204,13 +204,13 @@ class ImageGenService {
     // model, so this is checked here rather than trusting anything upstream.
     const verdict = checkImagePrompt(request.scenePrompt);
     if (!verdict.allowed) {
-      logRefusal({ characterId: request.characterId, isAdult: request.isAdult }, verdict);
+      logRefusal({ characterId: request.characterId, isAgeRestricted: request.isAgeRestricted }, verdict);
       // Not retryable — a retry would re-submit the same refused prompt.
       throw new ImageGenError('Prompt refused by content policy', false);
     }
 
     const startTime = Date.now();
-    const model = request.isAdult ? env.IMAGE_GEN_MODEL_NSFW : env.IMAGE_GEN_MODEL;
+    const model = request.isAgeRestricted ? env.IMAGE_GEN_MODEL_RESTRICTED : env.IMAGE_GEN_MODEL;
     const modelInput = this.buildModelInput(model, request);
 
     const prediction = await this.createPrediction(model, modelInput);
@@ -320,7 +320,7 @@ class ImageGenService {
     // mirror the reference avatar's pose (usually a clothed head-and-shoulders
     // portrait), which overrides body details in the prompt ("six pack abs",
     // "in the rain", "lying down" etc.). Safety checker is off because the
-    // platform itself is the adult-content gate.
+    // platform itself is the 18+ content gate.
     if (model.includes('instant-id')) {
       // Per-artStyle base model + CFG + steps. The base SDXL checkpoint is
       // the dominant factor for output aesthetic — a realism model will
@@ -351,7 +351,7 @@ class ImageGenService {
         enable_canny_controlnet: false,
         enable_depth_controlnet: false,
         enhance_nonface_region: true,
-        // Opt-in, not unconditional. This is the branch adult characters route
+        // Opt-in, not unconditional. This is the branch 18+ characters route
         // to, so it was the one place with no provider-side check at all.
         disable_safety_checker: env.DISABLE_IMAGE_SAFETY_CHECKER,
         output_format: 'webp',

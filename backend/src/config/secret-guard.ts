@@ -8,7 +8,7 @@
  * token out of a database dump.
  *
  * docker-compose.yml used to set it in `environment:`, which takes precedence
- * over `env_file`, so an operator who generated a real secret per SETUP.md had
+ * over `env_file`, so an operator who generated a real secret for .env had
  * it silently discarded. It was 43 characters, so `z.string().min(32)` never
  * complained.
  */

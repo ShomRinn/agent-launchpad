@@ -17,7 +17,7 @@ const call = (rawText: string, hasPhoto: boolean) =>
     messageHandler,
     rawText,
     'send me a pic',
-    { characterId: 'char_1', hasPhoto, isAdult: false, name: 'Test', languages: ['en'] },
+    { characterId: 'char_1', hasPhoto, isAgeRestricted: false, name: 'Test', languages: ['en'] },
     { id: 'user_1', isPlus: false },
     'token',
     1,

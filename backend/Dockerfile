@@ -48,7 +48,7 @@ RUN pnpm install --prod --frozen-lockfile
 COPY --from=builder /app/dist ./dist
 
 # The prisma CLI, so the entrypoint can apply migrations. It is a devDependency
-# and `pnpm install --prod` skips it, which is why SETUP.md's documented
+# and `pnpm install --prod` skips it, which is why the documented
 # `docker compose exec api pnpm db:migrate:prod` failed inside this image.
 COPY --from=builder /app/node_modules/prisma ./node_modules/prisma
 COPY --from=builder /app/node_modules/.bin/prisma ./node_modules/.bin/prisma

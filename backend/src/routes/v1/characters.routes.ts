@@ -2,7 +2,7 @@ import { Router, type IRouter, type Request, type Response } from 'express';
 import { z } from 'zod';
 import multer from 'multer';
 import { prisma } from '../../utils/db.js';
-import { canSeeAdult, maskAdult } from '../../utils/content-gate.js';
+import { canViewRestricted, maskRestricted } from '../../utils/content-gate.js';
 import { sendSuccess, sendError, sendPaginated, ErrorCodes } from '../../utils/response.js';
 import { validate } from '../../middleware/validate.js';
 import { authenticateJwt, optionalAuth, requireCreator } from '../../middleware/telegramAuth.js';
@@ -75,7 +75,7 @@ const listQuerySchema = z.object({
   accessLevel: z.nativeEnum(AccessLevel).optional(),
   hasVoice: z.coerce.boolean().optional(),
   hasPhoto: z.coerce.boolean().optional(),
-  isAdult: z.coerce.boolean().optional(),
+  isAgeRestricted: z.coerce.boolean().optional(),
   sortBy: z.enum(['popular', 'rating', 'newest', 'messages']).default('popular'),
 });
 
@@ -88,7 +88,7 @@ const createCharacterSchema = z.object({
   creativity: z.number().min(0).max(1).default(0.7),
   genres: z.array(z.nativeEnum(Genre)).min(1).max(3),
   languages: z.array(z.string().length(2)).min(1).default(['en']),
-  isAdult: z.boolean().default(false),
+  isAgeRestricted: z.boolean().default(false),
   topicsToAvoid: z.array(z.string()).default([]),
   hasVoice: z.boolean().default(false),
   voiceStyle: z.string().optional(),
@@ -107,7 +107,7 @@ const updateCharacterSchema = z.object({
   creativity: z.number().min(0).max(1).optional(),
   genres: z.array(z.nativeEnum(Genre)).min(1).max(3).optional(),
   languages: z.array(z.string().length(2)).min(1).optional(),
-  isAdult: z.boolean().optional(),
+  isAgeRestricted: z.boolean().optional(),
   topicsToAvoid: z.array(z.string()).optional(),
   hasVoice: z.boolean().optional(),
   voiceStyle: z.string().optional().nullable(),
@@ -180,12 +180,12 @@ router.get(
         visibility: Visibility.PUBLIC,
       };
 
-      // Adult content visibility — the platform is 18+ globally, so the
+      // 18+ content visibility — the platform is 18+ globally, so the
       // per-user opt-in gate was just hiding content from everyone by default.
-      // We only honor the explicit ?isAdult= query filter if the caller wants
+      // We only honor the explicit ?isAgeRestricted= query filter if the caller wants
       // to narrow the listing one way or the other.
-      if (query.isAdult !== undefined) {
-        where.isAdult = query.isAdult;
+      if (query.isAgeRestricted !== undefined) {
+        where.isAgeRestricted = query.isAgeRestricted;
       }
 
       // Genres (comma-separated)
@@ -281,7 +281,7 @@ router.get(
       // ── Response mapping ─────────────────────────────────────────────
       // 18+ cards stay in the listing; their pictures do not, unless the
       // caller has answered the age question. See utils/content-gate.ts.
-      const viewerCanSeeAdult = canSeeAdult(req.user);
+      const viewerCanViewRestricted = canViewRestricted(req.user);
 
       const mapped = characters.map((c) => {
         const item: Record<string, unknown> = {
@@ -295,7 +295,7 @@ router.get(
           creatorUsername: c.creator.username,
           genres: c.genres,
           languages: c.languages,
-          isAdult: c.isAdult,
+          isAgeRestricted: c.isAgeRestricted,
           hasVoice: c.hasVoice,
           hasPhoto: c.hasPhoto,
           accessLevel: c.accessLevel,
@@ -314,9 +314,9 @@ router.get(
           };
         }
 
-        return maskAdult(
-          item as unknown as { isAdult: boolean; avatarUrl: string | null; thumbnailUrl: string | null },
-          viewerCanSeeAdult,
+        return maskRestricted(
+          item as unknown as { isAgeRestricted: boolean; avatarUrl: string | null; thumbnailUrl: string | null },
+          viewerCanViewRestricted,
         ) as unknown as Record<string, unknown>;
       });
 
@@ -352,7 +352,7 @@ router.get('/trending', optionalAuth, async (req: Request, res: Response) => {
         visibility: Visibility.PUBLIC,
       };
 
-      // Adult-content opt-in was removed from listings — the platform is 18+
+      // 18+ opt-in was removed from listings — the platform is 18+
       // globally so the per-user gate gave no value and just hid the catalog.
       const characters = await prisma.character.findMany({
         where,
@@ -376,7 +376,7 @@ router.get('/trending', optionalAuth, async (req: Request, res: Response) => {
         botUsername: c.botUsername,
         genres: c.genres,
         languages: c.languages,
-        isAdult: c.isAdult,
+        isAgeRestricted: c.isAgeRestricted,
         hasVoice: c.hasVoice,
         hasPhoto: c.hasPhoto,
         accessLevel: c.accessLevel,
@@ -396,9 +396,9 @@ router.get('/trending', optionalAuth, async (req: Request, res: Response) => {
     // Masked here rather than in the query: CacheKeys.trendingCharacters() is
     // one global key with no per-user variance, so a gated read must not be
     // what gets cached.
-    const viewerCanSeeAdult = canSeeAdult(req.user);
+    const viewerCanViewRestricted = canViewRestricted(req.user);
     sendSuccess(res, {
-      characters: trending.map((c) => maskAdult(c, viewerCanSeeAdult)),
+      characters: trending.map((c) => maskRestricted(c, viewerCanViewRestricted)),
     });
   } catch (error) {
     logger.error({ error }, 'Failed to get trending characters');
@@ -546,10 +546,10 @@ router.get('/:id', optionalAuth, async (req: Request<{ id: string }>, res: Respo
 
     // The detail page stays reachable for an 18+ character. What an ungated
     // caller does not get is the imagery and the route into a conversation:
-    // adultLocked below tells the client to draw a placeholder and send the
+    // restrictedLocked below tells the client to draw a placeholder and send the
     // user to the age question. The bot enforces the conversation itself,
     // because a deep link reaches it without the Mini App ever loading.
-    const viewerCanSeeAdult = isOwner || canSeeAdult(req.user);
+    const viewerCanViewRestricted = isOwner || canViewRestricted(req.user);
 
     // Check if user has favorited
     let isFavorited = false;
@@ -568,7 +568,7 @@ router.get('/:id', optionalAuth, async (req: Request<{ id: string }>, res: Respo
     // Track view (fire-and-forget)
     analyticsService.trackCharacterView(id, req.user?.id).catch(() => {});
 
-    const adultLocked = character.isAdult && !viewerCanSeeAdult;
+    const restrictedLocked = character.isAgeRestricted && !viewerCanViewRestricted;
 
     sendSuccess(res, {
       character: {
@@ -576,16 +576,16 @@ router.get('/:id', optionalAuth, async (req: Request<{ id: string }>, res: Respo
         name: character.name,
         tagline: character.tagline,
         description: character.description,
-        avatarUrl: adultLocked ? null : character.avatarUrl,
-        thumbnailUrl: adultLocked ? null : character.thumbnailUrl,
-        adultLocked,
+        avatarUrl: restrictedLocked ? null : character.avatarUrl,
+        thumbnailUrl: restrictedLocked ? null : character.thumbnailUrl,
+        restrictedLocked,
         gradientIndex: character.gradientIndex,
         creator: character.creator,
         botUsername: character.botUsername,
         welcomeMessage: character.welcomeMessage,
         genres: character.genres,
         languages: character.languages,
-        isAdult: character.isAdult,
+        isAgeRestricted: character.isAgeRestricted,
         hasVoice: character.hasVoice,
         hasPhoto: character.hasPhoto,
         accessLevel: character.accessLevel,
@@ -662,7 +662,7 @@ router.put(
       }
 
       // If character is published and critical fields change, revert to draft
-      const criticalFields = ['systemPrompt', 'isAdult', 'hasVoice', 'hasPhoto'] as const;
+      const criticalFields = ['systemPrompt', 'isAgeRestricted', 'hasVoice', 'hasPhoto'] as const;
       const hasCriticalChange = criticalFields.some(
         (field) => data[field] !== undefined && data[field] !== (character as Record<string, unknown>)[field]
       );

@@ -13,8 +13,8 @@ interface ProtectedRouteProps {
   requireVerifiedCreator?: boolean;
   /** Require user to have Plus subscription */
   requirePlus?: boolean;
-  /** Require adult content to be enabled */
-  requireAdultEnabled?: boolean;
+  /** Require 18+ content to be enabled */
+  requireRestrictedEnabled?: boolean;
   /** Custom fallback component while loading */
   loadingFallback?: ReactNode;
   /** Custom fallback component when unauthorized */
@@ -28,7 +28,7 @@ export function ProtectedRoute({
   requireCreator = false,
   requireVerifiedCreator = false,
   requirePlus = false,
-  requireAdultEnabled = false,
+  requireRestrictedEnabled = false,
   loadingFallback,
   unauthorizedFallback,
   onUnauthorized,
@@ -106,12 +106,12 @@ export function ProtectedRoute({
     );
   }
 
-  if (requireAdultEnabled && !user.isAdultEnabled) {
+  if (requireRestrictedEnabled && !user.restrictedContentEnabled) {
     return (
       <>
         {unauthorizedFallback ?? (
           <AuthError
-            message="You need to enable adult content in settings to view this."
+            message="You need to enable 18+ content in settings to view this."
             showRetry={false}
           />
         )}

@@ -8,9 +8,9 @@ const app = createApp();
 const API = '/api/v1';
 
 /**
- * A user could switch on adult content having asserted nothing.
+ * A user could switch on 18+ content having asserted nothing.
  *
- * isAdultEnabled was a plain boolean in the PUT /users/me body, and there were
+ * restrictedContentEnabled was a plain boolean in the PUT /users/me body, and there were
  * two more routes that flipped it with no body at all. Nothing anywhere
  * recorded that a person had been asked their age, because nothing ever asked.
  *
@@ -25,21 +25,21 @@ describe('the age declaration', () => {
     const res = await request(app)
       .put(`${API}/users/me`)
       .set('Authorization', await authHeader(user))
-      .send({ isAdultEnabled: true });
+      .send({ restrictedContentEnabled: true });
 
     expect(res.status).toBe(200);
 
     const after = await prisma.user.findUniqueOrThrow({ where: { id: user.id } });
-    expect(after.isAdultEnabled).toBe(false);
+    expect(after.restrictedContentEnabled).toBe(false);
     expect(after.ageDeclaredAt).toBeNull();
   });
 
-  it('no longer has a route that enables adult content without asking', async () => {
+  it('no longer has a route that enables 18+ content without asking', async () => {
     const user = await makeUser();
     const auth = await authHeader(user);
 
-    expect((await request(app).post(`${API}/users/me/adult-content/enable`).set('Authorization', auth)).status).toBe(404);
-    expect((await request(app).post(`${API}/users/me/adult-content/disable`).set('Authorization', auth)).status).toBe(404);
+    expect((await request(app).post(`${API}/users/me/restricted-content/enable`).set('Authorization', auth)).status).toBe(404);
+    expect((await request(app).post(`${API}/users/me/restricted-content/disable`).set('Authorization', auth)).status).toBe(404);
   });
 
   it('records a yes', async () => {
@@ -48,11 +48,11 @@ describe('the age declaration', () => {
     const res = await request(app)
       .post(`${API}/users/me/age-declaration`)
       .set('Authorization', await authHeader(user))
-      .send({ isAdult: true });
+      .send({ isAgeRestricted: true });
 
     expect(res.status).toBe(200);
     const after = await prisma.user.findUniqueOrThrow({ where: { id: user.id } });
-    expect(after.isAdultEnabled).toBe(true);
+    expect(after.restrictedContentEnabled).toBe(true);
     expect(after.ageDeclaredAt).not.toBeNull();
   });
 
@@ -62,11 +62,11 @@ describe('the age declaration', () => {
     const res = await request(app)
       .post(`${API}/users/me/age-declaration`)
       .set('Authorization', await authHeader(user))
-      .send({ isAdult: false });
+      .send({ isAgeRestricted: false });
 
     expect(res.status).toBe(200);
     const after = await prisma.user.findUniqueOrThrow({ where: { id: user.id } });
-    expect(after.isAdultEnabled).toBe(false);
+    expect(after.restrictedContentEnabled).toBe(false);
     // A "no" is an answer. Without the timestamp the interstitial reappears on
     // every launch until the user gives the other one.
     expect(after.ageDeclaredAt).not.toBeNull();
@@ -76,10 +76,10 @@ describe('the age declaration', () => {
     const user = await makeUser();
     const auth = await authHeader(user);
 
-    await request(app).post(`${API}/users/me/age-declaration`).set('Authorization', auth).send({ isAdult: false });
-    await request(app).post(`${API}/users/me/age-declaration`).set('Authorization', auth).send({ isAdult: true });
+    await request(app).post(`${API}/users/me/age-declaration`).set('Authorization', auth).send({ isAgeRestricted: false });
+    await request(app).post(`${API}/users/me/age-declaration`).set('Authorization', auth).send({ isAgeRestricted: true });
 
-    expect((await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).isAdultEnabled).toBe(true);
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).restrictedContentEnabled).toBe(true);
   });
 
   it('refuses a body that is not a boolean', async () => {
@@ -88,14 +88,14 @@ describe('the age declaration', () => {
     const res = await request(app)
       .post(`${API}/users/me/age-declaration`)
       .set('Authorization', await authHeader(user))
-      .send({ isAdult: 'yes' });
+      .send({ isAgeRestricted: 'yes' });
 
     expect(res.status).toBe(400);
     expect(res.body.error.code).toBe('VALIDATION_ERROR');
   });
 
   it('is cleared when the account is deleted', async () => {
-    const user = await makeUser({ isAdultEnabled: true, ageDeclaredAt: new Date() });
+    const user = await makeUser({ restrictedContentEnabled: true, ageDeclaredAt: new Date() });
     const auth = await authHeader(user);
 
     // The anonymise branch keeps the row for financial history, so anything
@@ -110,7 +110,7 @@ describe('the age declaration', () => {
     const after = await prisma.user.findUnique({ where: { id: user.id } });
     if (after) {
       expect(after.ageDeclaredAt).toBeNull();
-      expect(after.isAdultEnabled).toBe(false);
+      expect(after.restrictedContentEnabled).toBe(false);
     }
   });
 });

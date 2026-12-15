@@ -4,7 +4,7 @@ import { prisma } from '../../utils/db.js';
 import { sendSuccess, sendError, sendPaginated, ErrorCodes } from '../../utils/response.js';
 import { validate } from '../../middleware/validate.js';
 import { authenticateJwt } from '../../middleware/telegramAuth.js';
-import { canSeeAdult } from '../../utils/content-gate.js';
+import { canViewRestricted } from '../../utils/content-gate.js';
 import { userService, DAILY_FREE_ENERGY, PLUS_DAILY_ENERGY } from '../../services/user.service.js';
 import { energyService } from '../../services/energy.service.js';
 import { createChildLogger } from '../../utils/logger.js';
@@ -18,7 +18,7 @@ const router: IRouter = Router();
 router.use(authenticateJwt);
 
 // Validation schemas
-// isAdultEnabled is deliberately absent: it is written only by the age
+// restrictedContentEnabled is deliberately absent: it is written only by the age
 // declaration route below, so it cannot be set without an answer behind it.
 const updateProfileSchema = z.object({
   notificationsEnabled: z.boolean().optional(),
@@ -233,7 +233,7 @@ router.put(
           languageCode: user.languageCode,
           isPlus: user.isPlus,
           isCreator: user.isCreator,
-          isAdultEnabled: user.isAdultEnabled,
+          restrictedContentEnabled: user.restrictedContentEnabled,
           creatorBio: user.creatorBio,
         },
       });
@@ -245,14 +245,14 @@ router.put(
 );
 
 const ageDeclarationSchema = z.object({
-  isAdult: z.boolean(),
+  isAgeRestricted: z.boolean(),
 });
 
 /**
  * POST /api/v1/users/me/age-declaration
  *
  * Records the user's answer to "are you 18 or older". Replaces
- * /adult-content/enable and /disable, which took no body at all and so let a
+ * /restricted-content/enable and /disable, which took no body at all and so let a
  * client switch the flag on without anyone being asked anything.
  *
  * z.boolean(), not z.literal(true): "no" is an answer and has to be
@@ -265,11 +265,11 @@ router.post('/me/age-declaration', validate({ body: ageDeclarationSchema }), asy
       return;
     }
 
-    const { isAdult } = req.body as { isAdult: boolean };
-    const user = await userService.recordAgeDeclaration(req.user.id, isAdult);
+    const { isAgeRestricted } = req.body as { isAgeRestricted: boolean };
+    const user = await userService.recordAgeDeclaration(req.user.id, isAgeRestricted);
 
     sendSuccess(res, {
-      isAdultEnabled: user.isAdultEnabled,
+      restrictedContentEnabled: user.restrictedContentEnabled,
       ageDeclaredAt: user.ageDeclaredAt,
     });
   } catch (error) {
@@ -292,7 +292,7 @@ router.get('/me/favorites', async (req: Request, res: Response) => {
     const page = parsePage(req.query.page);
     const limit = parseLimit(req.query.limit, { def: 20, max: 100 });
 
-    const result = await userService.getUserFavorites(req.user.id, page, limit, canSeeAdult(req.user));
+    const result = await userService.getUserFavorites(req.user.id, page, limit, canViewRestricted(req.user));
 
     sendPaginated(res, result.favorites, {
       page: result.page,
@@ -451,7 +451,7 @@ router.get('/me/history', async (req: Request, res: Response) => {
         thumbnailUrl: true,
         gradientIndex: true,
         botUsername: true,
-        isAdult: true,
+        isAgeRestricted: true,
       },
     });
 
@@ -464,19 +464,19 @@ router.get('/me/history', async (req: Request, res: Response) => {
     const countMap = new Map(msgCounts.map((m) => [m.characterId, m._count]));
     const charMap = new Map(characters.map((c) => [c.id, c]));
 
-    const viewerCanSeeAdult = canSeeAdult(req.user);
+    const viewerCanViewRestricted = canViewRestricted(req.user);
     const history = interactions.map((i) => {
       const char = charMap.get(i.characterId);
       // Someone who answered "under 18" can still have 18+ characters in their
       // history from before they answered.
-      const locked = !!char?.isAdult && !viewerCanSeeAdult;
+      const locked = !!char?.isAgeRestricted && !viewerCanViewRestricted;
       return {
         characterId: i.characterId,
         characterName: char?.name ?? 'Unknown',
         tagline: char?.tagline ?? '',
         avatarUrl: locked ? null : char?.avatarUrl ?? null,
         thumbnailUrl: locked ? null : char?.thumbnailUrl ?? null,
-        adultLocked: locked,
+        restrictedLocked: locked,
         gradientIndex: char?.gradientIndex ?? 0,
         botUsername: char?.botUsername ?? null,
         messageCount: countMap.get(i.characterId) ?? 0,
@@ -525,7 +525,7 @@ router.delete('/me', async (req: Request, res: Response) => {
           // survive their deletion. Clearing the flag with it keeps the pair
           // coherent for the row that stays behind.
           ageDeclaredAt: null,
-          isAdultEnabled: false,
+          restrictedContentEnabled: false,
         },
       });
 

@@ -277,7 +277,7 @@ router.get('/characters/queue', async (req: Request, res: Response) => {
         name: true,
         tagline: true,
         avatarUrl: true,
-        isAdult: true,
+        isAgeRestricted: true,
         status: true,
         createdAt: true,
         // Why it is here, and whether anything is still open against it. A
@@ -309,7 +309,7 @@ router.get('/characters/queue', async (req: Request, res: Response) => {
  *
  * Everything a moderation decision needs. Approve is the console's only
  * publishing action and it validates nothing, and the queue card carried a
- * name, a tagline and an 18+ boolean — so an adult persona was approved off a
+ * name, a tagline and an 18+ boolean — so an 18+ persona was approved off a
  * one-line summary of itself. This serves the prompt the character will
  * actually run.
  *
@@ -338,7 +338,7 @@ router.get('/characters/:id', async (req: Request<{ id: string }>, res: Response
         topicsToAvoid: true,
         genres: true,
         languages: true,
-        isAdult: true,
+        isAgeRestricted: true,
         accessLevel: true,
         visibility: true,
         status: true,

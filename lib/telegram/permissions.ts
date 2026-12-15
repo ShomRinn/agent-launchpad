@@ -8,7 +8,7 @@ import { dailyEnergyLimit } from '../energy';
 export type Permission =
   | 'view_catalog'
   | 'view_character'
-  | 'view_adult_content'
+  | 'view_restricted_content'
   | 'favorite_character'
   | 'review_character'
   | 'create_character'
@@ -40,9 +40,9 @@ export function hasPermission(user: AuthUser | null, permission: Permission): bo
     case 'chat_with_character':
       return true;
 
-    // Requires adult content enabled
-    case 'view_adult_content':
-      return user.isAdultEnabled;
+    // Requires 18+ content enabled
+    case 'view_restricted_content':
+      return user.restrictedContentEnabled;
 
     // Requires creator status
     case 'create_character':
@@ -60,12 +60,12 @@ export function hasPermission(user: AuthUser | null, permission: Permission): bo
 }
 
 /**
- * Check if user can view adult content
+ * Check if user can view 18+ content
  */
-export function canViewAdultContent(user: AuthUser | null): boolean {
-  // Both halves, matching canSeeAdult on the server. The flag alone could be
+export function canViewRestrictedContent(user: AuthUser | null): boolean {
+  // Both halves, matching canViewRestricted on the server. The flag alone could be
   // set by the old self-serve toggle with nothing behind it.
-  return !!user && user.ageDeclaredAt !== null && user.isAdultEnabled;
+  return !!user && user.ageDeclaredAt !== null && user.restrictedContentEnabled;
 }
 
 /**
@@ -109,7 +109,7 @@ export function canCreateMoreCharacters(
 export function canAccessCharacter(
   user: AuthUser | null,
   character: {
-    isAdult: boolean;
+    isAgeRestricted: boolean;
     creatorId: string;
     status: string;
     visibility: string;
@@ -117,9 +117,9 @@ export function canAccessCharacter(
 ): { canAccess: boolean; reason?: string } {
   // Published public characters are accessible to all
   if (character.status === 'PUBLISHED' && character.visibility === 'PUBLIC') {
-    // Check adult content
-    if (character.isAdult && !canViewAdultContent(user)) {
-      return { canAccess: false, reason: 'Adult content access required' };
+    // Check 18+ content
+    if (character.isAgeRestricted && !canViewRestrictedContent(user)) {
+      return { canAccess: false, reason: '18+ content access required' };
     }
     return { canAccess: true };
   }

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { checkImagePrompt } from '../../src/services/content-safety.js';
 
 /**
- * The NSFW image branch ran with the provider safety checker hardcoded off,
+ * The 18+ image branch ran with the provider safety checker hardcoded off,
  * fed by a prompt an uncensored LLM synthesised from raw user text, with no
  * blocklist anywhere and no deletion path for what came out. This is the floor
  * beneath that — deliberately blunt, and it over-blocks on purpose.

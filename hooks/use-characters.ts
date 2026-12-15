@@ -20,9 +20,9 @@ export interface ApiCharacter {
   creatorUsername: string | null
   genres: string[]
   languages: string[]
-  isAdult: boolean
+  isAgeRestricted: boolean
   /** True when the viewer has not passed the age gate: imagery is withheld. */
-  adultLocked?: boolean
+  restrictedLocked?: boolean
   hasVoice: boolean
   hasPhoto: boolean
   accessLevel: "FREE" | "PLUS_ONLY"
@@ -44,7 +44,7 @@ export interface CharacterFilters {
   accessLevel?: "FREE" | "PLUS_ONLY"
   hasVoice?: boolean
   hasPhoto?: boolean
-  isAdult?: boolean
+  isAgeRestricted?: boolean
   sortBy?: "popular" | "rating" | "newest" | "messages"
 }
 
@@ -67,9 +67,9 @@ export interface ApiCharacterDetail {
   welcomeMessage: string
   genres: string[]
   languages: string[]
-  isAdult: boolean
+  isAgeRestricted: boolean
   /** True when the viewer has not passed the age gate: imagery is withheld. */
-  adultLocked?: boolean
+  restrictedLocked?: boolean
   hasVoice: boolean
   hasPhoto: boolean
   accessLevel: "FREE" | "PLUS_ONLY"
@@ -168,7 +168,7 @@ export function useCharacters(filters: CharacterFilters) {
     if (filters.accessLevel) params.set("accessLevel", filters.accessLevel)
     if (filters.hasVoice !== undefined) params.set("hasVoice", String(filters.hasVoice))
     if (filters.hasPhoto !== undefined) params.set("hasPhoto", String(filters.hasPhoto))
-    if (filters.isAdult !== undefined) params.set("isAdult", String(filters.isAdult))
+    if (filters.isAgeRestricted !== undefined) params.set("isAgeRestricted", String(filters.isAgeRestricted))
 
     // Use cursor from previous page
     if (pageIndex > 0 && previousPageData?.meta.nextCursor) {

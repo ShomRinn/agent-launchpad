@@ -119,7 +119,7 @@ interface CharacterContext {
   hasPhoto: boolean;
   artStyle: string | null;
   accessLevel: string;
-  isAdult: boolean;
+  isAgeRestricted: boolean;
   totalMessages: number;
   totalUsers: number;
   avgRating: number;
@@ -312,13 +312,13 @@ class MessageHandlerService {
     try {
       character = await prisma.character.findUnique({
         where: { id: characterId },
-        select: { isAdult: true },
+        select: { isAgeRestricted: true },
       });
     } catch (error) {
       logger.error({ error, characterId }, 'Age gate could not read the character');
       return true;
     }
-    if (!character?.isAdult) return false;
+    if (!character?.isAgeRestricted) return false;
 
     let user;
     try {
@@ -330,7 +330,7 @@ class MessageHandlerService {
       return true;
     }
 
-    if (user?.ageDeclaredAt && user.isAdultEnabled) return false;
+    if (user?.ageDeclaredAt && user.restrictedContentEnabled) return false;
 
     const botToken = await this.getBotToken(characterId);
     if (!botToken) return true;
@@ -1401,7 +1401,7 @@ class MessageHandlerService {
     characterId: string,
     botToken: string,
     query: TgCallbackQuery,
-    isAdult: boolean,
+    isAgeRestricted: boolean,
   ): Promise<void> {
     // getOrCreate here, not the read-only lookup the gate uses: this is the
     // point where a first-contact user acquires a row to record against.
@@ -1415,22 +1415,22 @@ class MessageHandlerService {
       return;
     }
 
-    await userService.recordAgeDeclaration(user.id, isAdult);
+    await userService.recordAgeDeclaration(user.id, isAgeRestricted);
 
     await answerCallbackQuery(botToken, query.id, {
-      text: isAdult ? 'Thanks — send that again.' : 'No problem.',
+      text: isAgeRestricted ? 'Thanks — send that again.' : 'No problem.',
     });
 
     if (query.message?.chat.id) {
       await sendMessage(botToken, {
         chat_id: query.message.chat.id,
-        text: isAdult
+        text: isAgeRestricted
           ? 'Thanks. Send your message again and we can carry on.'
           : "No problem — this character is 18+, so we'll stop here. Tap the button above if that changes.",
       }).catch(() => {});
     }
 
-    logger.info({ characterId, userId: user.id, isAdult }, 'Age declaration recorded from the bot');
+    logger.info({ characterId, userId: user.id, isAgeRestricted }, 'Age declaration recorded from the bot');
   }
 
   private async handleViewProfileCallback(
@@ -1620,7 +1620,7 @@ class MessageHandlerService {
       await sendPhotoBytes(botToken, chatId, imageBytes, {
         caption: cleanedText || undefined,
         parse_mode: cleanedText ? 'HTML' : undefined,
-        has_spoiler: character.isAdult,
+        has_spoiler: character.isAgeRestricted,
       });
     } catch (error) {
       logger.error(
@@ -1687,7 +1687,7 @@ class MessageHandlerService {
         characterId: character.characterId,
         scenePrompt,
         referenceImageUrl: character.avatarUrl,
-        isAdult: character.isAdult,
+        isAgeRestricted: character.isAgeRestricted,
         artStyle: character.artStyle,
       });
       return r.image;
@@ -1702,7 +1702,7 @@ class MessageHandlerService {
         characterId: character.characterId,
         scenePrompt,
         referenceImageUrl: character.avatarUrl,
-        isAdult: character.isAdult,
+        isAgeRestricted: character.isAgeRestricted,
         artStyle: character.artStyle,
       });
       return r.image;
@@ -1891,7 +1891,7 @@ class MessageHandlerService {
       (description ? `Description: ${description}\n` : '') +
       (tags ? `Personality: ${tags}\n` : '') +
       (genres ? `Genres: ${genres}\n` : '') +
-      `Adult character: ${character.isAdult ? 'yes' : 'no'}\n` +
+      `18+ character: ${character.isAgeRestricted ? 'yes' : 'no'}\n` +
       `\n` +
       `USER REQUESTED: ${userIntent}\n` +
       `\n` +
@@ -2472,7 +2472,7 @@ class MessageHandlerService {
         hasPhoto: true,
         artStyle: true,
         accessLevel: true,
-        isAdult: true,
+        isAgeRestricted: true,
         status: true,
         totalMessages: true,
         totalUsers: true,
@@ -2503,7 +2503,7 @@ class MessageHandlerService {
       hasPhoto: character.hasPhoto,
       artStyle: character.artStyle,
       accessLevel: character.accessLevel,
-      isAdult: character.isAdult,
+      isAgeRestricted: character.isAgeRestricted,
       totalMessages: character.totalMessages,
       totalUsers: character.totalUsers,
       avgRating: character.avgRating,

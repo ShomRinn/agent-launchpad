@@ -114,11 +114,11 @@ model User {
   creatorBio      String?   @map("creator_bio")
 
   // Settings
-  // isAdultEnabled is the ANSWER; ageDeclaredAt is the fact that a question was
-  // asked and answered. Both are required to see adult content, so a row that
+  // restrictedContentEnabled is the ANSWER; ageDeclaredAt is the fact that a question was
+  // asked and answered. Both are required to see 18+ content, so a row that
   // predates the gate — where the flag could be flipped by a plain profile
   // update, having asserted nothing — is inert without a backfill.
-  isAdultEnabled       Boolean   @default(false) @map("is_adult_enabled")
+  restrictedContentEnabled       Boolean   @default(false) @map("is_adult_enabled")
   ageDeclaredAt        DateTime? @map("age_declared_at")
   notificationsEnabled Boolean   @default(true)  @map("notifications_enabled")
   isBanned             Boolean   @default(false) @map("is_banned")
@@ -181,7 +181,7 @@ model Character {
   // Classification
   genres          Genre[]
   languages       String[]        @default(["en"])
-  isAdult         Boolean         @default(false) @map("is_adult")
+  isAgeRestricted         Boolean         @default(false) @map("is_adult")
   topicsToAvoid   String[]        @map("topics_to_avoid")
 
   // Capabilities
@@ -229,7 +229,7 @@ model Character {
   @@index([status])
   @@index([visibility])
   @@index([accessLevel])
-  @@index([isAdult])
+  @@index([isAgeRestricted])
   @@index([avgRating])
   @@index([totalMessages])
   @@index([createdAt])

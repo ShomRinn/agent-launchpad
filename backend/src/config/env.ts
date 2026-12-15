@@ -63,9 +63,9 @@ const envSchema = z.object({
   DALLE_API_KEY: z.string().optional(),
   REPLICATE_API_TOKEN: z.string().optional(),
   IMAGE_GEN_MODEL: z.string().default('black-forest-labs/flux-redux-dev'),
-  IMAGE_GEN_MODEL_NSFW: z.string().default('lucataco/realistic-vision-v5.1'),
-  // Provider-side safety checker on the NSFW image branch. Defaults to ON.
-  // It was hardcoded off, on the exact branch adult characters route to.
+  IMAGE_GEN_MODEL_RESTRICTED: z.string().default('lucataco/realistic-vision-v5.1'),
+  // Provider-side safety checker on the 18+ image branch. Defaults to ON.
+  // It was hardcoded off, on the exact branch 18+ characters route to.
   // Turning it off is a deliberate, auditable choice — not a default.
   DISABLE_IMAGE_SAFETY_CHECKER: z
     .string()

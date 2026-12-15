@@ -27,7 +27,7 @@ export interface UserProfile {
   isCreator: boolean;
   creatorVerified: boolean;
   creatorBio: string | null;
-  isAdultEnabled: boolean;
+  restrictedContentEnabled: boolean;
   ageDeclaredAt: Date | null;
   createdAt: Date;
   // Energy info
@@ -144,7 +144,7 @@ class UserService {
       isCreator: user.isCreator,
       creatorVerified: user.creatorVerified,
       creatorBio: user.creatorBio,
-      isAdultEnabled: user.isAdultEnabled,
+      restrictedContentEnabled: user.restrictedContentEnabled,
       ageDeclaredAt: user.ageDeclaredAt,
       createdAt: user.createdAt,
       dailyEnergyRemaining,
@@ -218,16 +218,16 @@ class UserService {
   /**
    * Record a user's answer to the age question.
    *
-   * Replaces enable/disableAdultContent, which went through updateProfile and
+   * Replaces enable/disableRestrictedContent, which went through updateProfile and
    * so wrote a preference nobody had been asked for. Both answers are recorded:
    * "no" is a declaration too, and the timestamp is what stops the app asking
    * again on every launch. It is re-stamped on each answer, so it means "when
    * they last answered", and it is never cleared except on account deletion.
    */
-  async recordAgeDeclaration(userId: string, isAdult: boolean): Promise<User> {
+  async recordAgeDeclaration(userId: string, isAgeRestricted: boolean): Promise<User> {
     const user = await prisma.user.update({
       where: { id: userId },
-      data: { ageDeclaredAt: new Date(), isAdultEnabled: isAdult },
+      data: { ageDeclaredAt: new Date(), restrictedContentEnabled: isAgeRestricted },
     });
 
     await this.invalidateUserCache(userId);
@@ -601,13 +601,13 @@ class UserService {
     page: number = 1,
     limit: number = 20,
     /** False withholds 18+ imagery; the row itself still comes back. */
-    viewerCanSeeAdult: boolean = true,
+    viewerCanViewRestricted: boolean = true,
   ): Promise<{
     favorites: Array<{
       id: string; name: string; tagline: string; avatarUrl: string | null;
       gradientIndex: number; creatorUsername: string | null; genres: string[];
       hasVoice: boolean; hasPhoto: boolean; avgRating: number; favoritedAt: Date;
-      adultLocked: boolean;
+      restrictedLocked: boolean;
     }>;
     total: number; page: number; limit: number; totalPages: number;
   }> {
@@ -637,8 +637,8 @@ class UserService {
         id: f.character.id,
         name: f.character.name,
         tagline: f.character.tagline,
-        avatarUrl: f.character.isAdult && !viewerCanSeeAdult ? null : f.character.avatarUrl,
-        adultLocked: f.character.isAdult && !viewerCanSeeAdult,
+        avatarUrl: f.character.isAgeRestricted && !viewerCanViewRestricted ? null : f.character.avatarUrl,
+        restrictedLocked: f.character.isAgeRestricted && !viewerCanViewRestricted,
         gradientIndex: f.character.gradientIndex,
         creatorUsername: f.character.creator.username,
         genres: f.character.genres,

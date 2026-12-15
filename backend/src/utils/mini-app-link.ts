@@ -17,7 +17,7 @@ const logger = createChildLogger('mini-app-link');
  *     https://t.me/<platform_bot>?startapp=<payload>
  *
  * It opens the platform bot's Main Mini App (the one BotFather is already
- * pointed at per SETUP.md §1), so initData comes back signed with
+ * pointed at), so initData comes back signed with
  * TELEGRAM_BOT_TOKEN, and `payload` arrives as `start_param` for the client to
  * route on.
  *

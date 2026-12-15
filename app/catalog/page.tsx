@@ -22,7 +22,7 @@ import {
 } from "lucide-react"
 import { BottomNav, gradients, genreColors, genreEmojis, EnergyPill } from "@/components/app-shell"
 import { useAuth } from "@/lib/telegram/auth"
-import { canViewAdultContent } from "@/lib/telegram/permissions"
+import { canViewRestrictedContent } from "@/lib/telegram/permissions"
 import { useTranslation } from "@/lib/i18n"
 import { ScrollRow } from "@/components/scroll-row"
 import {
@@ -174,7 +174,7 @@ const GridCard = memo(function GridCard({ character }: { character: ApiCharacter
         {/* An 18+ card stays in the catalog; its picture is withheld by the
             API rather than blurred in CSS, so there is no real URL sitting in
             the response to un-blur. This is what the reader sees instead. */}
-        {character.adultLocked ? (
+        {character.restrictedLocked ? (
           <div className="flex flex-col items-center gap-1 blur-[1px]">
             <Lock className="w-5 h-5 text-white/70" />
             <span className="text-3xl font-bold text-white/40 select-none">{initials}</span>
@@ -185,7 +185,7 @@ const GridCard = memo(function GridCard({ character }: { character: ApiCharacter
           <span className="text-3xl font-bold text-white/90">{initials}</span>
         )}
 
-        {character.isAdult && (
+        {character.isAgeRestricted && (
           <div className="absolute top-2 left-2">
             <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-rose-900/80 text-rose-200 border border-rose-500/50">18+</span>
           </div>
@@ -237,7 +237,7 @@ const ListCard = memo(function ListCard({ character }: { character: ApiCharacter
       className="flex items-center gap-3 bg-card rounded-xl p-3 transition-colors hover:bg-card/80 cursor-pointer"
     >
       <div className={`relative w-12 h-12 rounded-xl flex items-center justify-center shrink-0 overflow-hidden ${character.avatarUrl ? "" : `bg-gradient-to-br ${gradient}`}`}>
-        {character.adultLocked ? (
+        {character.restrictedLocked ? (
           <Lock className="w-4 h-4 text-white/70" />
         ) : character.avatarUrl ? (
           <img src={character.thumbnailUrl || character.avatarUrl} alt={character.name} className="w-full h-full object-cover" />
@@ -361,7 +361,7 @@ export default function CatalogPage() {
     }
 
     // 18+
-    if (show18Plus) f.isAdult = true
+    if (show18Plus) f.isAgeRestricted = true
 
     return f
   }, [debouncedSearch, selectedGenre, accessFilters, capFilters, langFilters, show18Plus, sortBy])
@@ -508,9 +508,9 @@ export default function CatalogPage() {
               </div>
             </div>
             {/* Only offered to someone it works for. The server ignores
-                ?isAdult=true from an undeclared caller, so leaving the switch
+                ?isAgeRestricted=true from an undeclared caller, so leaving the switch
                 on screen would be a control that visibly does nothing. */}
-            {canViewAdultContent(user) && (
+            {canViewRestrictedContent(user) && (
               <div className="flex items-center justify-between">
                 <span className="text-xs">{t('catalog.show18Plus')}</span>
                 <button

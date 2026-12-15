@@ -131,7 +131,7 @@ function queued(over: Record<string, unknown> = {}) {
     name: 'Aria',
     tagline: 'A companion for long nights',
     avatarUrl: null,
-    isAdult: false,
+    isAgeRestricted: false,
     status: 'IN_REVIEW',
     createdAt: '2026-08-30T00:00:00.000Z',
     reviewReason: 'PUBLISH_REVIEW',
@@ -309,7 +309,7 @@ describe('the review panel', () => {
     topicsToAvoid: ['politics'],
     genres: ['ROMANCE'],
     languages: ['en'],
-    isAdult: true,
+    isAgeRestricted: true,
     accessLevel: 'FREE',
     visibility: 'PUBLIC',
     status: 'IN_REVIEW',
@@ -348,7 +348,7 @@ describe('the review panel', () => {
     expect(screen.getByText('Hey, you found me.')).toBeTruthy();
   });
 
-  it('marks an adult persona inside the panel, not just on the card', async () => {
+  it('marks an 18+ persona inside the panel, not just on the card', async () => {
     showQueue();
     review.character = characterUnderReview;
 
@@ -356,7 +356,7 @@ describe('the review panel', () => {
     openTab('Queue');
     fireEvent.click(screen.getByRole('button', { name: /review/i }));
 
-    expect(screen.getByText('18+ adult persona')).toBeTruthy();
+    expect(screen.getByText('18+ persona')).toBeTruthy();
   });
 
   it('renders the avatar the queue already had and never showed', async () => {
@@ -572,7 +572,7 @@ describe('looking at what was reported', () => {
       topicsToAvoid: [],
       genres: [],
       languages: ['en'],
-      isAdult: true,
+      isAgeRestricted: true,
       accessLevel: 'FREE',
       visibility: 'PUBLIC',
       status: 'PUBLISHED',

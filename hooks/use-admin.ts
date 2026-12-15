@@ -55,7 +55,7 @@ export interface QueuedCharacter {
   name: string
   tagline: string
   avatarUrl: string | null
-  isAdult: boolean
+  isAgeRestricted: boolean
   status: string
   createdAt: string
   /** Why it is in the queue. Null for rows that predate the column. */
@@ -193,7 +193,7 @@ export interface CharacterUnderReview {
   topicsToAvoid: string[]
   genres: string[]
   languages: string[]
-  isAdult: boolean
+  isAgeRestricted: boolean
   accessLevel: string
   visibility: string
   status: string

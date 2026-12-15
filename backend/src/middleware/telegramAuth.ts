@@ -251,16 +251,16 @@ export function requireVerifiedCreator(req: Request, res: Response, next: NextFu
 }
 
 /**
- * Check if user can access adult content
+ * Check if user can access 18+ content
  */
-export function requireAdultEnabled(req: Request, res: Response, next: NextFunction): void {
+export function requireRestrictedEnabled(req: Request, res: Response, next: NextFunction): void {
   if (!req.user) {
     sendError(res, ErrorCodes.UNAUTHORIZED, 'Authentication required', 401);
     return;
   }
 
-  if (!req.user.isAdultEnabled) {
-    sendError(res, ErrorCodes.FORBIDDEN, 'Adult content access not enabled', 403);
+  if (!req.user.restrictedContentEnabled) {
+    sendError(res, ErrorCodes.FORBIDDEN, '18+ content access not enabled', 403);
     return;
   }
 

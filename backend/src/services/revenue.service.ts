@@ -15,7 +15,7 @@ const logger = createChildLogger('revenue-service');
  * that the invoice sweep then destroyed.
  *
  * Earnings keep accruing either way. Flip this on with the payout state
- * machine (REMEDIATION.md D3), not before.
+ * machine, not before.
  */
 const PAYOUTS_ENABLED = false;
 

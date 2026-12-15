@@ -114,7 +114,7 @@ const step1Schema = z.object({
   tagline: z.string().min(10, "Tagline must be at least 10 characters").max(150, "Max 150 characters"),
   genres: z.array(z.string()).min(1, "Select at least one genre").max(3, "Maximum 3 genres"),
   languages: z.array(z.string()).min(1, "Select at least one language"),
-  isAdult: z.boolean().default(false),
+  isAgeRestricted: z.boolean().default(false),
   gradientIndex: z.number().default(0),
 })
 
@@ -290,7 +290,7 @@ function Step1Basics({
       tagline: data.tagline,
       genres: data.selectedGenres,
       languages: data.selectedLanguages,
-      isAdult: data.is18Plus,
+      isAgeRestricted: data.is18Plus,
       gradientIndex: data.selectedGradient,
     },
   })
@@ -308,7 +308,7 @@ function Step1Basics({
   const watchedName = watch("name")
   const watchedGenres = watch("genres")
   const watchedLanguages = watch("languages")
-  const watchedIsAdult = watch("isAdult")
+  const watchedIsAgeRestricted = watch("isAgeRestricted")
   const watchedGradient = watch("gradientIndex")
   const watchedTagline = watch("tagline")
 
@@ -372,15 +372,15 @@ function Step1Basics({
 
   // 18+ toggle with confirmation
   const handle18PlusToggle = useCallback(() => {
-    if (!watchedIsAdult) {
+    if (!watchedIsAgeRestricted) {
       setShow18PlusConfirm(true)
     } else {
-      setValue("isAdult", false)
+      setValue("isAgeRestricted", false)
     }
-  }, [watchedIsAdult, setValue])
+  }, [watchedIsAgeRestricted, setValue])
 
   const confirm18Plus = useCallback(() => {
-    setValue("isAdult", true)
+    setValue("isAgeRestricted", true)
     setShow18PlusConfirm(false)
   }, [setValue])
 
@@ -400,7 +400,7 @@ function Step1Basics({
           tagline: watchedTagline,
           genres: watchedGenres,
           languages: watchedLanguages,
-          isAdult: watchedIsAdult,
+          isAgeRestricted: watchedIsAgeRestricted,
         })
       } catch {
         // Silent auto-save failure
@@ -410,7 +410,7 @@ function Step1Basics({
     }, 3000)
 
     return () => { if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current) }
-  }, [draftId, watchedName, watchedTagline, watchedGenres, watchedLanguages, watchedIsAdult])
+  }, [draftId, watchedName, watchedTagline, watchedGenres, watchedLanguages, watchedIsAgeRestricted])
 
   // Submit handler
   const onSubmit = async (formData: Step1Data) => {
@@ -432,7 +432,7 @@ function Step1Basics({
         tagline: formData.tagline,
         selectedGenres: formData.genres,
         selectedLanguages: formData.languages,
-        is18Plus: formData.isAdult,
+        is18Plus: formData.isAgeRestricted,
         selectedGradient: formData.gradientIndex,
         avatarPreview: avatarPreview || undefined,
       }))
@@ -447,7 +447,7 @@ function Step1Basics({
           tagline: formData.tagline,
           genres: formData.genres,
           languages: formData.languages,
-          isAdult: formData.isAdult,
+          isAgeRestricted: formData.isAgeRestricted,
           systemPrompt: "This character's personality will be defined in the next step of the wizard.", // min 50 chars placeholder
           welcomeMessage: "Hello! Welcome to our conversation.", // min 10 chars placeholder
           creativity: 0.7,
@@ -463,7 +463,7 @@ function Step1Basics({
           tagline: formData.tagline,
           genres: formData.genres,
           languages: formData.languages,
-          isAdult: formData.isAdult,
+          isAgeRestricted: formData.isAgeRestricted,
         })
       }
 
@@ -699,15 +699,15 @@ function Step1Basics({
         {/* 18+ Toggle */}
         <div className="flex items-center justify-between py-3 px-4 bg-card rounded-xl border border-border">
           <div>
-            <div className="text-sm font-medium">{t('create.adultContent')}</div>
+            <div className="text-sm font-medium">{t('create.restrictedContent')}</div>
             <div className="text-xs text-muted-foreground">{t('create.enableMatureThemes')}</div>
           </div>
           <button
             type="button"
             onClick={handle18PlusToggle}
-            className={`w-11 h-6 rounded-full transition-colors ${watchedIsAdult ? "bg-rose-500" : "bg-muted"}`}
+            className={`w-11 h-6 rounded-full transition-colors ${watchedIsAgeRestricted ? "bg-rose-500" : "bg-muted"}`}
           >
-            <div className={`w-5 h-5 rounded-full bg-white shadow-sm transition-transform ${watchedIsAdult ? "translate-x-5" : "translate-x-0.5"}`} />
+            <div className={`w-5 h-5 rounded-full bg-white shadow-sm transition-transform ${watchedIsAgeRestricted ? "translate-x-5" : "translate-x-0.5"}`} />
           </button>
         </div>
 
@@ -724,9 +724,9 @@ function Step1Basics({
       {show18PlusConfirm && (
         <div className="fixed inset-0 z-[60] bg-black/60 flex items-center justify-center p-6">
           <div className="bg-card rounded-2xl p-6 max-w-sm w-full space-y-4">
-            <h3 className="font-semibold text-base">{t('create.enableAdultTitle')}</h3>
+            <h3 className="font-semibold text-base">{t('create.enableRestrictedTitle')}</h3>
             <p className="text-sm text-muted-foreground">
-              {t('create.enableAdultBody')}
+              {t('create.enableRestrictedBody')}
             </p>
             <div className="flex gap-3">
               <button
@@ -1894,7 +1894,7 @@ function Step4Rules({
               <span className="text-xs font-medium">{watchedVisibility === "public" ? t('create.public') : t('create.unlisted')}</span>
             </div>
             <div className="flex items-center justify-between px-3 py-2.5">
-              <span className="text-xs text-muted-foreground">Adult</span>
+              <span className="text-xs text-muted-foreground">18+</span>
               <span className={`text-xs font-medium ${data.is18Plus ? "text-rose-400" : ""}`}>
                 {data.is18Plus ? "Yes (18+)" : "No"}
               </span>
@@ -2326,7 +2326,7 @@ export default function CreateCharacterPage() {
           tagline: (c.tagline as string) || "",
           selectedGenres: (c.genres as string[]) || [],
           selectedLanguages: (c.languages as string[]) || ["en"],
-          is18Plus: (c.isAdult as boolean) || false,
+          is18Plus: (c.isAgeRestricted as boolean) || false,
           selectedGradient: (c.gradientIndex as number) || 0,
           avatarPreview: (c.thumbnailUrl as string) || undefined,
           personalityTemplate: "",

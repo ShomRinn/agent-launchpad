@@ -4,10 +4,10 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 /**
  * The age question.
  *
- * Nothing used to ask it. isAdultEnabled was a preference a user could switch
+ * Nothing used to ask it. restrictedContentEnabled was a preference a user could switch
  * on for themselves, and no column recorded that anyone had been asked
  * anything. This screen is the asking; the server-side pair
- * (ageDeclaredAt + isAdultEnabled) is what actually gates content.
+ * (ageDeclaredAt + restrictedContentEnabled) is what actually gates content.
  *
  * A "no" is recorded too. Without that the interstitial reappears on every
  * launch and the only way out of the loop is to give the other answer.
@@ -57,9 +57,9 @@ describe('the age gate', () => {
   });
 
   it('does not ask a user who has already answered no', async () => {
-    // isAdultEnabled false with a declaration behind it is a settled answer,
+    // restrictedContentEnabled false with a declaration behind it is a settled answer,
     // not an unanswered question.
-    auth.user = { id: 'u1', ageDeclaredAt: '2026-09-01T00:00:00.000Z', isAdultEnabled: false };
+    auth.user = { id: 'u1', ageDeclaredAt: '2026-09-01T00:00:00.000Z', restrictedContentEnabled: false };
 
     await renderGate();
 
@@ -70,7 +70,7 @@ describe('the age gate', () => {
     await renderGate();
     fireEvent.click(screen.getByRole('button', { name: 'ageGate.yes' }));
 
-    await waitFor(() => expect(post).toHaveBeenCalledWith('/users/me/age-declaration', { isAdult: true }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/users/me/age-declaration', { isAgeRestricted: true }));
     expect(auth.refreshUser).toHaveBeenCalled();
   });
 
@@ -78,7 +78,7 @@ describe('the age gate', () => {
     await renderGate();
     fireEvent.click(screen.getByRole('button', { name: 'ageGate.no' }));
 
-    await waitFor(() => expect(post).toHaveBeenCalledWith('/users/me/age-declaration', { isAdult: false }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/users/me/age-declaration', { isAgeRestricted: false }));
   });
 
   it('says so when the answer could not be saved, and stays open', async () => {
@@ -102,15 +102,15 @@ describe('the age gate', () => {
   });
 });
 
-describe('canViewAdultContent', () => {
+describe('canViewRestrictedContent', () => {
   it('needs the declaration, not just the flag', async () => {
-    const { canViewAdultContent } = await import('@/lib/telegram/permissions');
+    const { canViewRestrictedContent } = await import('@/lib/telegram/permissions');
 
     // The flag alone is what the old self-serve toggle could set, with nothing
     // behind it — it must not be enough on its own.
-    expect(canViewAdultContent({ isAdultEnabled: true, ageDeclaredAt: null } as never)).toBe(false);
-    expect(canViewAdultContent({ isAdultEnabled: false, ageDeclaredAt: '2026-09-01' } as never)).toBe(false);
-    expect(canViewAdultContent({ isAdultEnabled: true, ageDeclaredAt: '2026-09-01' } as never)).toBe(true);
-    expect(canViewAdultContent(null)).toBe(false);
+    expect(canViewRestrictedContent({ restrictedContentEnabled: true, ageDeclaredAt: null } as never)).toBe(false);
+    expect(canViewRestrictedContent({ restrictedContentEnabled: false, ageDeclaredAt: '2026-09-01' } as never)).toBe(false);
+    expect(canViewRestrictedContent({ restrictedContentEnabled: true, ageDeclaredAt: '2026-09-01' } as never)).toBe(true);
+    expect(canViewRestrictedContent(null)).toBe(false);
   });
 });

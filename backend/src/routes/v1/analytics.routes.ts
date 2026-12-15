@@ -1,5 +1,5 @@
 import { Router, type IRouter, type Request, type Response } from 'express';
-import { canSeeAdult } from '../../utils/content-gate.js';
+import { canViewRestricted } from '../../utils/content-gate.js';
 import { sendSuccess, sendError, ErrorCodes } from '../../utils/response.js';
 import { authenticateJwt, optionalAuth } from '../../middleware/telegramAuth.js';
 import { analyticsService } from '../../services/analytics.service.js';
@@ -178,12 +178,12 @@ router.get('/analytics/top', optionalAuth, async (req: Request, res: Response) =
     // Masked in the route, not the service: getCachedTopCharacters sits behind
     // one global 15-minute key, so filtering inside it would cache a gated
     // view for every caller.
-    const viewerCanSeeAdult = canSeeAdult(req.user);
+    const viewerCanViewRestricted = canViewRestricted(req.user);
     sendSuccess(res, {
       characters: top.map((c) => ({
         ...c,
-        avatarUrl: c.isAdult && !viewerCanSeeAdult ? null : c.avatarUrl,
-        adultLocked: c.isAdult && !viewerCanSeeAdult,
+        avatarUrl: c.isAgeRestricted && !viewerCanViewRestricted ? null : c.avatarUrl,
+        restrictedLocked: c.isAgeRestricted && !viewerCanViewRestricted,
       })),
       metric: m,
       range,

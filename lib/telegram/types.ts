@@ -113,7 +113,7 @@ export interface AuthUser {
   plusExpiresAt: string | null;
   isCreator: boolean;
   creatorVerified: boolean;
-  isAdultEnabled: boolean;
+  restrictedContentEnabled: boolean;
   /** When the user last answered the age question. Null means never asked. */
   ageDeclaredAt: string | null;
   createdAt: string;

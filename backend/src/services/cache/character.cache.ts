@@ -19,7 +19,7 @@ export interface CachedCharacter {
   botUsername: string | null;
   genres: Genre[];
   languages: string[];
-  isAdult: boolean;
+  isAgeRestricted: boolean;
   hasVoice: boolean;
   hasPhoto: boolean;
   accessLevel: AccessLevel;
@@ -37,7 +37,7 @@ export interface CharacterListFilters {
   accessLevel?: AccessLevel;
   hasVoice?: boolean;
   hasPhoto?: boolean;
-  isAdult?: boolean;
+  isAgeRestricted?: boolean;
   search?: string;
   sortBy?: 'popular' | 'rating' | 'newest' | 'messages';
 }
@@ -272,7 +272,7 @@ class CharacterCacheService {
       a: filters.accessLevel || '',
       v: filters.hasVoice ? '1' : '0',
       p: filters.hasPhoto ? '1' : '0',
-      x: filters.isAdult ? '1' : '0',
+      x: filters.isAgeRestricted ? '1' : '0',
       s: filters.search || '',
       o: filters.sortBy || 'popular',
     };

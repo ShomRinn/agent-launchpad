@@ -48,7 +48,7 @@ describe('generated photos are not stored', () => {
       characterId: 'char_1',
       scenePrompt: 'a portrait, standing in a garden',
       referenceImageUrl: 'https://cdn.test/avatar.png',
-      isAdult: false,
+      isAgeRestricted: false,
       artStyle: null,
     });
 

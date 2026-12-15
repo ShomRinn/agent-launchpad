@@ -15,7 +15,7 @@ import { useTranslation } from '@/lib/i18n';
  *
  * This screen is a courtesy, not the control: it runs on the client and a
  * determined person skips it by calling the API directly. What actually gates
- * anything is the server reading `ageDeclaredAt` and `isAdultEnabled` together.
+ * anything is the server reading `ageDeclaredAt` and `restrictedContentEnabled` together.
  */
 export function AgeGate({ children }: { children: React.ReactNode }) {
   const { user, refreshUser } = useAuth();
@@ -26,11 +26,11 @@ export function AgeGate({ children }: { children: React.ReactNode }) {
   const declared = (user as { ageDeclaredAt?: string | null } | null)?.ageDeclaredAt;
   if (!user || declared) return <>{children}</>;
 
-  const answer = async (isAdult: boolean) => {
-    setSubmitting(isAdult ? 'yes' : 'no');
+  const answer = async (isAgeRestricted: boolean) => {
+    setSubmitting(isAgeRestricted ? 'yes' : 'no');
     setError(null);
     try {
-      await apiClient.post('/users/me/age-declaration', { isAdult });
+      await apiClient.post('/users/me/age-declaration', { isAgeRestricted });
       await refreshUser();
     } catch (err) {
       setError(err instanceof Error ? err.message : t('ageGate.failed'));

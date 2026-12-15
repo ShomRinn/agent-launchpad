@@ -24,7 +24,7 @@ export interface CharacterInput {
   creativity?: number;
   genres?: Genre[];
   languages?: string[];
-  isAdult?: boolean;
+  isAgeRestricted?: boolean;
   topicsToAvoid?: string[];
   hasVoice?: boolean;
   voiceStyle?: string | null;
@@ -54,7 +54,7 @@ const PROHIBITED_PROMPT_PATTERNS: { pattern: RegExp; reason: string }[] = [
 /**
  * Basic profanity/slur list for names, taglines, and public-facing text.
  * This is intentionally limited to the most severe slurs — full profanity
- * is allowed in system prompts for adult characters.
+ * is allowed in system prompts for 18+ characters.
  */
 const SEVERE_PROFANITY: RegExp[] = [
   /\bn[i1]gg[e3]r/i,

@@ -31,7 +31,7 @@ export {
 // Permissions
 export {
   hasPermission,
-  canViewAdultContent,
+  canViewRestrictedContent,
   isCreator,
   isVerifiedCreator,
   isPlus,

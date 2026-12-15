@@ -5,15 +5,16 @@ const logger = createChildLogger('content-safety');
 /**
  * Hard blocklist for image-generation prompts.
  *
- * The NSFW image path runs InstantID with the provider safety checker
- * disabled, and its prompt derives from raw user text through a deliberately
- * uncensored LLM. There was no blocklist, no output classifier and no takedown
- * path — generated images are uploaded with a one-year immutable cache header.
+ * When this was added, the 18+ image path ran InstantID with the provider
+ * safety checker disabled, and its prompt derived from raw user text through a
+ * permissive LLM. There was no blocklist, no output classifier and no takedown
+ * path. The checker now defaults to on and generated images are no longer
+ * stored, but this list stays as the first line of defence.
  *
  * This is the floor, not a solution. Generating or hosting CSAM is strict
  * liability and the platform is the host. A real control set also needs a
  * post-generation classifier, hash matching against known material, a deletion
- * path, and an NCMEC reporting procedure. Those are tracked on D4.
+ * path, and an NCMEC reporting procedure.
  *
  * Deliberately blunt: it over-blocks. A refused generation costs a user one
  * message; the alternative does not have a comparable downside.

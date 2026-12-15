@@ -13,7 +13,7 @@ const API = '/api/v1';
  * Approve is the console's only publishing action and it validates nothing.
  * The queue card carried a name, a tagline, a creator and an 18+ flag, and
  * there was no route anywhere that would serve a queued character's prompt to
- * anyone but its owner — so an adult persona was approved off a one-line
+ * anyone but its owner — so an 18+ persona was approved off a one-line
  * summary written by the person asking for approval.
  */
 
